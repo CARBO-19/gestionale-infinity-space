@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Infinity Manager — Back-Office, Cassa & Gestione Operativa</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="js/shared_core.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/backoffice.css">
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+
+  <!-- ===================================================================== -->
+  <!-- SCHERMATA DI SICUREZZA: LOGIN OPERATORE CON CREDENZIALI               -->
+  <!-- ===================================================================== -->
+  <div id="loginGate" class="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4 overflow-y-auto">
+    <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl">
+      <div class="flex items-center gap-3 mb-6">
+        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center font-extrabold text-white text-2xl shadow-lg">
+          ∞
+        </div>
+        <div>
+          <h1 class="font-extrabold text-xl text-white tracking-tight">Infinity Manager</h1>
+          <p class="text-xs text-slate-400">Accesso Protetto Operatori & Cassa</p>
+        </div>
+      </div>
+
+      <form onsubmit="handleOperatorLogin(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">Nome Operatore (Username)</label>
+          <input id="loginUsername" type="text" required autocomplete="off" placeholder="Es. admin, cassa1, sala1..."
+                 class="w-full bg-slate-950 border border-slate-700 focus:border-indigo-500 rounded-2xl px-4 py-3.5 text-base text-white placeholder-slate-500 outline-none" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">PIN / Password Operatore</label>
+          <input id="loginPin" type="password" required placeholder="••••"
+                 class="w-full bg-slate-950 border border-slate-700 focus:border-indigo-500 rounded-2xl px-4 py-3.5 text-base text-white placeholder-slate-500 outline-none tracking-widest" />
+        </div>
+
+        <div id="loginErrorBox" class="hidden bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold px-4 py-3 rounded-xl"></div>
+
+        <button type="submit" class="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-extrabold text-base py-4 rounded-2xl shadow-lg transition">
+          🔓 Entra nel Gestionale
+        </button>
+      </form>
+
+      <!-- Credenziali Demo per Test -->
+      <div class="mt-6 pt-5 border-t border-slate-800">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2.5">Credenziali Demo (Clicca per compilare):</div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          
+          
+          
+          
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- WORKSPACE PRINCIPALE (DESKTOP SIDEBAR + AREA LAVORO RESPONSIVE)       -->
+  <!-- ===================================================================== -->
+  <div id="appShell" class="hidden min-h-screen flex flex-col lg:flex-row">
+
+    <!-- SIDEBAR NAVIGATION (lg:w-72 shrink-0 garantisce funzionamento perfetto su PC e Mobile) -->
+    <aside class="no-print w-full lg:w-72 shrink-0 bg-slate-900 border-b lg:border-b-0 lg:border-r border-slate-800 flex flex-col justify-between">
+      <div>
+        <!-- Brand Header -->
+        <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center font-extrabold text-white text-lg shadow">
+              ∞
+            </div>
+            <div>
+              <div class="font-extrabold text-sm text-white tracking-tight">Infinity Manager</div>
+              <div class="text-[11px] text-slate-400">Bistrot • Sushi • VR Arena</div>
+            </div>
+          </div>
+          <button onclick="toggleMobileNav()" class="lg:hidden px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-bold text-slate-200">
+            ☰ Menu
+          </button>
+        </div>
+
+        <!-- Scheda Operatore Autenticato -->
+        <div class="p-3.5 border-b border-slate-800 bg-slate-950/60">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Operatore in Turno</div>
+              <div id="loggedOperatorName" class="font-bold text-sm text-white truncate">—</div>
+              <span id="loggedOperatorRole" class="inline-block mt-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">—</span>
+            </div>
+            <button onclick="logoutOperator()" title="Cambia Operatore / Blocca Cassa" class="px-3 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-bold transition shrink-0">
+              🔒 Esci
+            </button>
+          </div>
+        </div>
+
+        <!-- Navigation Links -->
+        <nav id="sidebarNav" class="hidden lg:block p-3 space-y-1"></nav>
+      </div>
+
+      <!-- Footer Sync & QR Launcher -->
+      <div class="hidden lg:block p-3.5 border-t border-slate-800 space-y-2.5 text-xs">
+        <div id="lanStatusBox" class="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+          <div class="flex items-center gap-1.5 font-semibold text-emerald-400">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span id="lanStatusTitle">Sync Locale Attivo</span>
+          </div>
+          <div id="lanStatusSub" class="text-[11px] text-slate-400 mt-0.5 leading-snug">
+            Apri Ambiente 2 per ordinare dai tavoli.
+          </div>
+        </div>
+        <a href="ambiente2_menu_qr.html" target="_blank" class="w-full flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-3 rounded-xl transition">
+          📱 Apri Menù Cliente (QR)
+        </a>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT WORKSPACE -->
+    <div class="flex-1 flex flex-col min-w-0">
+
+      <!-- TOP BAR WITH LIVE ALERTS -->
+      <header class="no-print bg-slate-900/90 backdrop-blur border-b border-slate-800 px-4 lg:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20">
+        <div>
+          <h1 id="pageTitle" class="font-extrabold text-lg sm:text-xl text-white tracking-tight">Cassa & Comande</h1>
+          <p id="pageSubtitle" class="text-xs text-slate-400">Gestione rapida tavoli, comande QR e incassi</p>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <button onclick="switchModule('m07')" class="relative bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition">
+            <span>🔔</span> Avvisi & Comande
+            <span id="topAlertBadge" class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500 text-slate-950">0</span>
+          </button>
+
+          <button onclick="showQrModal()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold text-indigo-300 transition">
+            📲 QR Tavoli
+          </button>
+        </div>
+      </header>
+
+      <!-- LIVE CALL / BILL ALERT BANNER -->
+      <div id="liveAlertBanner" class="no-print hidden bg-amber-500/15 border-b border-amber-500/40 px-4 lg:px-6 py-3">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2" id="liveAlertContent"></div>
+      </div>
+
+      <!-- DYNAMIC MODULE CONTAINER -->
+      <main id="mainWorkspace" class="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto space-y-6"></main>
+    </div>
+  </div>
+
+  <!-- MODAL: QR CODES FOR TABLES -->
+  <div id="qrModal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-3xl rounded-3xl p-6 max-h-[90vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div>
+          <h3 class="font-bold text-lg text-white">📲 QR Code Tavoli & Postazioni</h3>
+          <p class="text-xs text-slate-400" id="qrBaseUrlNote">Inquadra con la fotocamera dello smartphone per aprire il menù del tavolo</p>
+        </div>
+        <button onclick="closeQrModal()" class="w-9 h-9 rounded-full bg-slate-800 text-slate-300 font-bold flex items-center justify-center">✕</button>
+      </div>
+      <div id="qrGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 overflow-y-auto py-4"></div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="adminToast" class="fixed bottom-5 right-5 z-50 hidden">
+    <div id="adminToastText" class="bg-emerald-950 border border-emerald-500 text-emerald-100 px-5 py-3.5 rounded-2xl shadow-2xl text-sm font-bold"></div>
+  </div>
+
+<script src="js/backoffice.js"></script>
+<script src="js/auth.js"></script>
+</body>
+</html>
