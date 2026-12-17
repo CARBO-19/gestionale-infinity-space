@@ -13,7 +13,10 @@
   let menuManageSearch = "";
   let selectedNewEmoji = "🍣";
   let selectedTableIdForDrawer = "T1";
-  let calendarDate = new Date().toISOString().slice(0, 10);
+  let serverTimeOffset = 0;
+  const appNow = () => new Date(Date.now() + (window.infinityServerTimeOffset || serverTimeOffset));
+  let calendarDate = appNow().toISOString().slice(0, 10);
+  const safeAttr = (value) => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
 
   // =========================================================================
   // 1. SICUREZZA & GESTIONE ACCESSI OPERATORE
@@ -23,6 +26,14 @@
     "Cassiere":      ["m07", "m08", "m10", "m06"],
     "Cameriere":     ["m07", "m08"],
     "Event Manager": ["m06", "m10", "m11", "m12"]
+  };
+  const permissionsForRole = (role) => {
+    const key = String(role || "").toLowerCase();
+    if (key === "eventi" || key.includes("event manager")) return ROLE_PERMISSIONS["Event Manager"];
+    if (key.includes("admin")) return ROLE_PERMISSIONS.Admin;
+    if (key.includes("cass")) return ROLE_PERMISSIONS.Cassiere;
+    if (key.includes("camer")) return ROLE_PERMISSIONS.Cameriere;
+    return ROLE_PERMISSIONS[role] || ["m07"];
   };
 
   function fillDemoLogin(user, pin) {
@@ -52,9 +63,9 @@
     currentOperator = op;
     sessionStorage.setItem("infinity_logged_operator_id", op.id);
 
-    const allowed = ROLE_PERMISSIONS[op.role] || ["m07"];
+    const allowed = permissionsForRole(op.role);
     if (!allowed.includes(currentModule)) {
-      currentModule = allowed[0];
+      currentModule = op.role && String(op.role).toLowerCase().includes("event") ? "m11" : allowed[0];
     }
 
     syncEngine.state.auditLogs.unshift({
@@ -98,12 +109,13 @@
     document.getElementById("appShell").classList.remove("hidden");
     document.getElementById("loggedOperatorName").textContent = currentOperator.fullName;
     document.getElementById("loggedOperatorRole").textContent = currentOperator.role;
+    if (!canAccess(currentModule)) currentModule = String(currentOperator.role || "").toLowerCase().includes("event") ? "m11" : permissionsForRole(currentOperator.role)[0];
     renderAll();
   }
 
   function canAccess(modId) {
     if (!currentOperator) return false;
-    return (ROLE_PERMISSIONS[currentOperator.role] || []).includes(modId);
+    return permissionsForRole(currentOperator.role).includes(modId);
   }
 
   function canCashout() {
@@ -229,10 +241,15 @@
     const perPerson = posSplitPeople > 1 ? grandTotal / posSplitPeople : grandTotal;
 
     // Raggruppa per mostrare il totale complessivo del tavolo su ogni scheda comanda
+    const getOrderTotal = (order) => {
+      const stored = Number(order && order.total);
+      if (order && order.total !== undefined && order.total !== null && order.total !== "" && Number.isFinite(stored) && stored >= 0) return stored;
+      return (order && Array.isArray(order.items) ? order.items : []).reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.price) || 0), 0);
+    };
     const getTableOpenTotal = (tableId) => {
       return state.qrOrders
         .filter(o => o.tableId === tableId && o.status !== "paid")
-        .reduce((s, o) => s + o.total, 0);
+        .reduce((s, o) => s + getOrderTotal(o), 0);
     };
 
     return `
@@ -260,7 +277,9 @@
             ` : `
               <div class="space-y-3">
                 ${openOrders.map(ord => {
+                  const orderTotal = getOrderTotal(ord);
                   const tableGrandTotal = getTableOpenTotal(ord.tableId);
+                  const tableOrderCount = openOrders.filter(o => o.tableId === ord.tableId).length;
                   return `
                   <div class="bg-slate-950 border-2 ${ord.status === 'pending' ? 'border-amber-500/60' : 'border-slate-800'} rounded-2xl p-4">
                     <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
@@ -288,8 +307,9 @@
 
                     <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
                       <div>
-                        <div class="text-[11px] text-slate-400">Totale da incassare (${ord.tableName}):</div>
-                        <div class="font-extrabold text-xl text-emerald-400">€ ${tableGrandTotal.toFixed(2)}</div>
+                        <div class="text-[11px] text-slate-400">Totale di questa comanda:</div>
+                        <div class="font-extrabold text-xl text-emerald-400">€ ${orderTotal.toFixed(2)}</div>
+                        ${tableOrderCount > 1 ? `<div class="text-[11px] text-cyan-300 mt-1">Totale aperto del tavolo: <b>€ ${tableGrandTotal.toFixed(2)}</b> (${tableOrderCount} comande)</div>` : ""}
                       </div>
 
                       <div class="flex flex-wrap items-center gap-2">
@@ -302,17 +322,7 @@
                             🍽️ Segna Servito
                           </button>` : ""}
 
-                        ${canCashout() ? `
-                          <button onclick="quickCashoutTable('${ord.tableId}', 'POS Carta')" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs px-4 py-2.5 rounded-xl shadow transition">
-                            💳 Incassa Carta
-                          </button>
-                          <button onclick="quickCashoutTable('${ord.tableId}', 'Contanti')" class="bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl shadow transition">
-                            💵 Incassa Contanti
-                          </button>
-                          <button onclick="loadTableOrdersToPos('${ord.tableId}')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-xs px-3 py-2.5 rounded-xl transition" title="Carica in cassa per aggiungere articoli, fare sconti o dividere il conto">
-                            ✏️ Modifica / Dividi
-                          </button>
-                        ` : ""}
+                        ${canCashout() ? `<button onclick="loadTableOrdersToPos('${ord.tableId}')" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-xs px-3 py-2.5 rounded-xl transition" title="Carica questa comanda nella schermata Cassa per modificare o incassare">✏️ Apri in Cassa</button>` : ""}
                       </div>
                     </div>
                   </div>
@@ -366,7 +376,7 @@
                 <label class="block text-xs font-bold text-slate-300 mb-1">Tavolo o Vendita al Banco</label>
                 <select onchange="selectPosTable(this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-white outline-none">
                   <option value="" ${posTableId === "" ? "selected" : ""}>Vendita Rapida al Banco (Senza Tavolo)</option>
-                  ${state.tables.map(t => `<option value="${t.id}" ${posTableId === t.id ? "selected" : ""}>${t.name} (${t.area})</option>`).join("")}
+                  ${state.tables.filter(t => t.available !== false).map(t => `<option value="${t.id}" ${posTableId === t.id ? "selected" : ""}>${t.name} (${t.area})</option>`).join("")}
                 </select>
               </div>
 
@@ -459,7 +469,7 @@
     let itemsCount = 0;
     if (tableOrders.length > 0) {
       for (const ord of tableOrders) {
-        totalAmount += ord.total;
+        totalAmount += getOrderTotal(ord);
         itemsCount += ord.items.reduce((s, i) => s + i.qty, 0);
       }
     } else if (tbl && tbl.total > 0) {
@@ -634,6 +644,7 @@
                               }">
                         <div class="flex items-center justify-between gap-1 mb-2">
                           <span class="font-extrabold text-sm text-white">${t.name}</span>
+                          ${t.available === false ? '<span class="text-[10px] font-bold text-rose-300">FUORI SERVIZIO</span>' : ''}
                         </div>
                         <div class="mb-2">${statusBadge(t.status)}</div>
                         <div class="text-xs text-slate-400">Posti: ${t.occupiedSeats}/${t.seats}</div>
@@ -656,6 +667,7 @@
               </div>
               ${statusBadge(sel.status)}
             </div>
+            <button onclick="toggleResourceAvailability('${sel.id}')" class="w-full py-2.5 rounded-xl font-bold text-xs ${sel.available === false ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'}">${sel.available === false ? '✅ Rendi disponibile' : '⛔ Rendi non disponibile'}</button>
 
             <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between">
               <span class="text-xs text-slate-400 font-semibold">Conto Attuale Tavolo:</span>
@@ -687,7 +699,7 @@
               <label class="block text-xs font-bold text-slate-300 mb-1">Sposta Clienti su Altro Tavolo</label>
               <div class="flex gap-2">
                 <select id="transferTargetSelect" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
-                  ${state.tables.filter(t => t.id !== sel.id && t.status === "free").map(t => `<option value="${t.id}">${t.name} (${t.area})</option>`).join("")}
+                  ${state.tables.filter(t => t.id !== sel.id && t.status === "free" && t.available !== false).map(t => `<option value="${t.id}">${t.name} (${t.area})</option>`).join("")}
                 </select>
                 <button onclick="transferTable('${sel.id}')" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs px-3.5 py-2 rounded-xl">Sposta</button>
               </div>
@@ -706,6 +718,14 @@
       logMsg: `Tavolo ${tableId} -> ${updates.status}`
     });
     notifyAdmin(`✅ Stato tavolo aggiornato.`);
+  }
+  async function toggleResourceAvailability(tableId) {
+    const resource = state.tables.find(t => t.id === tableId);
+    if (!resource) return;
+    const next = resource.available === false;
+    if (!next && resource.status === 'occupied') return notifyAdmin('⚠️ Libera prima la risorsa occupata.');
+    await syncEngine.dispatchEvent('TABLE_UPDATE', { tableId, updates: { available: next }, operator: `${currentOperator.fullName} [${currentOperator.role}]`, logMsg: `${resource.name} -> ${next ? 'disponibile' : 'non disponibile'}` });
+    notifyAdmin(next ? `✅ ${resource.name} nuovamente disponibile.` : `⛔ ${resource.name} rimosso dalle disponibilità.`);
   }
 
   async function transferTable(fromId) {
@@ -816,7 +836,7 @@
 
             <div class="space-y-2.5">
               ${list.map(item => {
-                const isAvail = item.available !== false;
+                const isAvail = productIsAvailable(item, state.inventory);
                 return `
                   <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
                     <div class="flex items-center gap-3 min-w-0 flex-1">
@@ -843,6 +863,7 @@
                               }">
                         ${isAvail ? '🟢 Disponibile' : '🔴 Esaurito'}
                       </button>
+                      <button onclick="editMenuItem('${item.id}')" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-indigo-600/20 border border-indigo-500/30 text-indigo-300">⚙️ Prezzo & ingredienti</button>
                       <button onclick="removeMenuItem('${item.id}', '${item.name.replace(/'/g, "\\'")}')"
                               class="px-3 py-2 rounded-xl text-xs font-extrabold bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 transition">
                         🗑️ Rimuovi
@@ -902,6 +923,25 @@
       logMsg: `Stato piatto "${it.name}" -> ${it.available === false ? "Disponibile" : "Esaurito"}`
     });
     notifyAdmin(`🔄 Disponibilità aggiornata per <b>${it.name}</b>.`);
+  }
+
+  function editMenuItem(itemId) {
+    const item = state.catalog.find(i => i.id === itemId);
+    if (!item) return;
+    const links = Array.isArray(item.ingredients) ? item.ingredients : [];
+    const rows = (state.inventory || []).map(inv => { const link = links.find(x => x.inventoryId === inv.id); return `<label class="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl p-2 text-xs"><input type="checkbox" data-inv-id="${inv.id}" ${link ? 'checked' : ''} class="w-4 h-4 accent-indigo-500" /><span class="flex-1 text-slate-200">${inv.name} <span class="text-slate-500">(${inv.stock} ${inv.unit})</span></span><input id="menuQty_${inv.id}" type="number" min="0.01" step="0.01" value="${link ? link.qty : 1}" class="w-20 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white" /></label>`; }).join('');
+    document.body.insertAdjacentHTML('beforeend', `<div id="menuEditForm" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"><form onsubmit="saveMenuItemEdit(event, '${item.id}')" class="w-full max-w-xl max-h-[90vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4"><div><h3 class="font-extrabold text-white">⚙️ Personalizza ${safeAttr(item.name)}</h3><p class="text-xs text-slate-400">Modifica il prezzo e associa gli ingredienti. Se la giacenza scende sotto il necessario, il prodotto sarà automaticamente non disponibile.</p></div><div class="grid grid-cols-2 gap-3"><label class="text-xs font-bold text-slate-300">Prezzo vendita (€)<input id="menuEditPrice" type="number" min="0.01" step="0.01" required value="${item.price}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Costo (€)<input id="menuEditCost" type="number" min="0" step="0.01" required value="${item.cost || 0}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label></div><div><div class="text-xs font-bold text-slate-300 mb-2">Ingredienti necessari per 1 porzione</div><div class="space-y-2">${rows || '<div class="text-xs text-slate-500">Nessun ingrediente presente in magazzino.</div>'}</div></div><div class="flex justify-end gap-2"><button type="button" onclick="document.getElementById('menuEditForm').remove()" class="px-3 py-2 rounded-xl bg-slate-700 text-white">Annulla</button><button class="px-3 py-2 rounded-xl bg-indigo-600 text-white font-bold">Salva modifiche</button></div></form></div>`);
+  }
+
+  async function saveMenuItemEdit(e, itemId) {
+    e.preventDefault();
+    const item = state.catalog.find(i => i.id === itemId);
+    const price = Number(document.getElementById('menuEditPrice').value), cost = Number(document.getElementById('menuEditCost').value);
+    if (!item || !Number.isFinite(price) || price <= 0 || !Number.isFinite(cost) || cost < 0) return notifyAdmin('⚠️ Inserisci prezzi validi.');
+    const ingredients = [...document.querySelectorAll('#menuEditForm input[data-inv-id]:checked')].map(box => ({ inventoryId: box.dataset.invId, qty: Number(document.getElementById(`menuQty_${box.dataset.invId}`).value) || 0 })).filter(x => x.qty > 0);
+    await syncEngine.dispatchEvent('CATALOG_UPDATE', { action: 'edit', item: { ...item, price: Number(price.toFixed(2)), cost: Number(cost.toFixed(2)), ingredients }, operator: `${currentOperator.fullName} [${currentOperator.role}]`, logMsg: `Aggiornati prezzo e ingredienti di "${item.name}"` });
+    document.getElementById('menuEditForm').remove();
+    notifyAdmin(`✅ Prezzo e ingredienti di <b>${item.name}</b> aggiornati.`);
   }
 
   async function removeMenuItem(itemId, itemName) {
@@ -994,6 +1034,7 @@
           <p class="text-xs text-slate-400 leading-relaxed">Esporta una copia di sicurezza JSON del gestionale oppure ripristina i dati iniziali di test.</p>
           <div class="flex flex-wrap gap-2">
             <button onclick="exportStateJson()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl">⬇️ Scarica Backup JSON</button>
+            <button onclick="exportTransactionsCsv()" class="bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-bold text-xs px-4 py-2.5 rounded-xl">📊 Esporta Incassi CSV</button>
             <button onclick="resetDemoData()" class="bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 font-bold text-xs px-4 py-2.5 rounded-xl">🔄 Reset Dati Demo</button>
           </div>
         </div>
@@ -1007,6 +1048,12 @@
     a.href = URL.createObjectURL(blob);
     a.download = `infinity_backup_${new Date().toISOString().slice(0,10)}.json`;
     a.click();
+  }
+  function exportTransactionsCsv() {
+    const esc = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const rows = [['ID','Ora','Tavolo','Metodo','Operatore','Totale'], ...(state.transactions || []).map(tx => [tx.id, tx.timestamp, tx.tableName, tx.method, tx.operator, Number(tx.total || 0).toFixed(2)])];
+    const blob = new Blob([rows.map(row => row.map(esc).join(';')).join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `infinity_incassi_${new Date().toISOString().slice(0,10)}.csv`; a.click();
   }
 
   async function resetDemoData() {
@@ -1023,10 +1070,13 @@
   // 7. MODULO 09: MAGAZZINO & COSTI
   // =========================================================================
   function renderM09() {
+    const q = (document.getElementById("inventorySearch")?.value || "").toLowerCase();
+    const items = state.inventory.filter(i => !q || `${i.name} ${i.category} ${i.supplier}`.toLowerCase().includes(q));
     return `
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5">
-          <h2 class="font-extrabold text-base text-white mb-3">📦 Scorte Magazzino & Sottoscorta</h2>
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h2 class="font-extrabold text-base text-white">📦 Ingredienti & Scorte</h2><button onclick="openInventoryForm()" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-2 rounded-xl text-xs font-bold">＋ Nuovo ingrediente</button></div>
+          <input id="inventorySearch" onchange="renderAll()" value="${safeAttr(q)}" placeholder="Cerca ingrediente, categoria o fornitore…" class="w-full mb-3 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white" />
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs">
               <thead class="text-slate-400 border-b border-slate-800">
@@ -1038,15 +1088,15 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-800">
-                ${state.inventory.map((inv, idx) => {
+                ${items.map((inv) => { const idx = state.inventory.indexOf(inv);
                   const low = inv.stock <= inv.minStock;
                   return `
                     <tr>
-                      <td class="py-2.5 font-bold text-white">${inv.name} ${low ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px]">SOTTOSCORTA</span>' : ''}</td>
+                      <td class="py-2.5 font-bold text-white">${inv.name} ${low ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px]">SOTTOSCORTA</span>' : ''}<div class="text-[10px] text-slate-500">${inv.category || 'Food'} · ${inv.supplier || 'Fornitore non indicato'}</div></td>
                       <td class="py-2.5 font-extrabold ${low ? 'text-rose-400' : 'text-emerald-400'}">${inv.stock} ${inv.unit}</td>
                       <td class="py-2.5 text-slate-400">${inv.minStock} ${inv.unit}</td>
                       <td class="py-2.5 text-right">
-                        <button onclick="adjustStock(${idx}, 5)" class="px-2.5 py-1 rounded-lg bg-emerald-600/20 text-emerald-300 font-bold">+5 ${inv.unit}</button>
+                        <div class="flex justify-end gap-1"><button onclick="adjustStock(${idx}, -1)" class="px-2 py-1 rounded-lg bg-rose-600/20 text-rose-300 font-bold">−</button><button onclick="adjustStock(${idx}, 1)" class="px-2 py-1 rounded-lg bg-emerald-600/20 text-emerald-300 font-bold">＋</button><button onclick="editInventoryItem(${idx})" class="px-2 py-1 rounded-lg bg-slate-700 text-slate-200 font-bold">Modifica</button><button onclick="removeInventoryItem(${idx})" class="px-2 py-1 rounded-lg bg-rose-600/20 text-rose-300 font-bold">×</button></div>
                       </td>
                     </tr>
                   `;
@@ -1075,14 +1125,34 @@
   }
 
   async function adjustStock(idx, delta) {
-    state.inventory[idx].stock = Number(Math.max(0, state.inventory[idx].stock + delta).toFixed(2));
+    const raw = prompt(`Quantità da ${delta > 0 ? 'caricare' : 'scaricare'} (${state.inventory[idx].unit})`, String(Math.abs(delta)));
+    const amount = Number(String(raw || '').replace(',', '.'));
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    state.inventory[idx].stock = Number(Math.max(0, state.inventory[idx].stock + (delta > 0 ? amount : -amount)).toFixed(2));
     await syncEngine.pushFullSnapshot(false);
     renderAll();
   }
 
+  function inventoryFormHtml(item = {}, idx = -1) {
+    return `<div id="inventoryForm" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"><form onsubmit="saveInventoryItem(event, ${idx})" class="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4"><div><h3 class="font-extrabold text-white">${idx < 0 ? 'Nuovo ingrediente' : 'Modifica ingrediente'}</h3><p class="text-xs text-slate-400 mt-1">Compila i campi obbligatori e poi premi “Salva ingrediente”.</p></div><div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><label class="text-xs font-bold text-slate-300">Nome ingrediente *<input id="invName" required maxlength="80" value="${safeAttr(item.name)}" placeholder="Es. Pomodori" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Categoria<input id="invCategory" maxlength="40" value="${safeAttr(item.category || 'Food')}" placeholder="Es. Food, Drink…" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label></div><div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><label class="text-xs font-bold text-slate-300">Fornitore<input id="invSupplier" maxlength="80" value="${safeAttr(item.supplier)}" placeholder="Es. Ortofrutta Rossi" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Unità di misura *<input id="invUnit" required maxlength="10" value="${safeAttr(item.unit || 'pz')}" placeholder="kg, g, l, pz…" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label></div><div class="grid grid-cols-1 sm:grid-cols-3 gap-3"><label class="text-xs font-bold text-slate-300">Giacenza attuale *<input id="invStock" type="number" step="0.01" min="0" required value="${item.stock ?? 0}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Scorta minima *<input id="invMin" type="number" step="0.01" min="0" required value="${item.minStock ?? 0}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Costo per unità (€) *<input id="invCost" type="number" step="0.01" min="0" required value="${item.unitCost ?? 0}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label></div><div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2"><button type="button" onclick="document.getElementById('inventoryForm').remove()" class="px-3 py-2 rounded-xl bg-slate-700 text-white">Annulla</button><button class="px-3 py-2 rounded-xl bg-indigo-600 text-white font-bold">Salva ingrediente</button></div></form></div>`;
+  }
+  function openInventoryForm() { document.body.insertAdjacentHTML('beforeend', inventoryFormHtml()); }
+  function editInventoryItem(idx) { document.body.insertAdjacentHTML('beforeend', inventoryFormHtml(state.inventory[idx], idx)); }
+  async function removeInventoryItem(idx) { if (!confirm(`Eliminare ${state.inventory[idx].name}?`)) return; state.inventory.splice(idx, 1); await syncEngine.pushFullSnapshot(false); renderAll(); notifyAdmin('🗑️ Ingrediente rimosso.'); }
+  async function saveInventoryItem(e, idx) { e.preventDefault(); const v=id=>document.getElementById(id).value.trim(); const stock=Number(v('invStock')), minStock=Number(v('invMin')), unitCost=Number(v('invCost')), name=v('invName'), unit=v('invUnit'); if(!name || !unit || ![stock,minStock,unitCost].every(Number.isFinite) || stock<0 || minStock<0 || unitCost<0) return notifyAdmin('⚠️ Controlla i valori: nome e unità sono obbligatori e i numeri non possono essere negativi.'); const item={id:idx<0?'INV-'+Date.now():state.inventory[idx].id,name,category:v('invCategory')||'Food',supplier:v('invSupplier'),unit,stock,minStock,unitCost}; if(idx<0) state.inventory.unshift(item); else state.inventory[idx]=item; document.getElementById('inventoryForm').remove(); await syncEngine.pushFullSnapshot(false); renderAll(); notifyAdmin('✅ Ingrediente salvato.'); }
+
   // =========================================================================
   // 8. MODULO 10: CALENDARIO & SALE
   // =========================================================================
+  function bookingStartAt(b) {
+    const value = new Date(`${b.date}T${b.start || "00:00"}:00`);
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  function bookingPaymentDue(b) {
+    const start = bookingStartAt(b);
+    return start && appNow().getTime() >= start.getTime() - (30 * 60 * 1000);
+  }
+  function bookingAmount(b) { return Number(b.totalAmount ?? 0) || 0; }
   function renderM10() {
     const dayBookings = state.bookings.filter(b => b.date === calendarDate);
     return `
@@ -1090,37 +1160,40 @@
         <div class="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-5">
           <h2 class="font-extrabold text-base text-white mb-3">➕ Nuova Prenotazione Sala / VR</h2>
           <form onsubmit="addBooking(event)" class="space-y-3 text-xs">
-            <input id="bkTitle" type="text" required placeholder="Titolo (es. Compleanno Luca)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white" />
-            <select id="bkResource" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white">
+            <label class="block text-slate-300">Titolo prenotazione *<input id="bkTitle" type="text" required placeholder="Es. Compleanno Luca" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white" /></label>
+            <div class="grid grid-cols-2 gap-2"><label class="block text-slate-300">Telefono cliente<input id="bkPhone" type="tel" placeholder="Es. 333 1234567" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="block text-slate-300">Email cliente<input id="bkEmail" type="email" placeholder="nome@email.it" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label></div>
+            <label class="block text-slate-300">Sala o postazione<select id="bkResource" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white">
               <option>Sala Feste VIP</option>
               <option>Pod VR 01</option>
               <option>Pod VR 02</option>
               <option>Simulatore F1 #1</option>
-              <option>Tavolo 06 (8 posti)</option>
-            </select>
+              ${state.tables.filter(t => t.available !== false).map(t => `<option>${t.name}</option>`).join("")}
+            </select></label>
             <div class="grid grid-cols-2 gap-2">
-              <input id="bkStart" type="time" value="18:00" required class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" />
-              <input id="bkEnd" type="time" value="20:00" required class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+              <label class="block text-slate-300">Ora inizio *<input id="bkStart" type="time" value="18:00" required class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label>
+              <label class="block text-slate-300">Ora fine *<input id="bkEnd" type="time" value="20:00" required class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label>
             </div>
-            <input id="bkGuests" type="number" min="1" max="50" value="8" placeholder="Ospiti" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+            <label class="block text-slate-300">Numero ospiti *<input id="bkGuests" type="number" min="1" max="50" value="8" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label>
+            <label class="block text-slate-300">Totale da saldare (€)<input id="bkTotal" type="number" min="0" step="0.01" value="0" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label>
+            <label class="block text-slate-300">Stato caparra<select id="bkDeposit" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"><option value="pending">Caparra da verificare</option><option value="paid">Caparra pagata</option></select></label><label class="block text-slate-300">Note operative<textarea id="bkNotes" rows="2" placeholder="Allergie, richieste…" class="mt-1 mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"></textarea></label>
             <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-3 rounded-xl">Salva Prenotazione</button>
           </form>
         </div>
 
         <div class="lg:col-span-8 bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="font-extrabold text-base text-white">📅 Prenotazioni del Giorno</h2>
-            <input type="date" value="${calendarDate}" onchange="calendarDate=this.value; renderAll();" class="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white" />
+            <button onclick="cleanupClosedBookings()" class="px-2.5 py-1.5 rounded-lg bg-rose-600/20 text-rose-300 text-[11px] font-bold">🗑️ Cancella chiuse/annullate</button>
+            <label class="text-xs font-bold text-slate-300">Giorno <input aria-label="Giorno calendario" type="date" value="${calendarDate}" onchange="calendarDate=this.value; renderAll();" class="ml-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white" /></label>
           </div>
-          ${dayBookings.length === 0 ? `<div class="text-center py-8 text-xs text-slate-500">Nessuna prenotazione in questa data.</div>` : dayBookings.map(b => `
-            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div class="grid grid-cols-3 gap-2 text-center text-xs mb-3"><div class="bg-slate-950 rounded-xl p-2"><b class="block text-white">${dayBookings.length}</b><span class="text-slate-500">prenotazioni</span></div><div class="bg-slate-950 rounded-xl p-2"><b class="block text-white">${dayBookings.reduce((n,b)=>n+Number(b.guests||0),0)}</b><span class="text-slate-500">ospiti</span></div><div class="bg-slate-950 rounded-xl p-2"><b class="block text-white">${new Set(dayBookings.map(b=>b.resource)).size}</b><span class="text-slate-500">sale/postazioni</span></div></div>
+          ${dayBookings.length === 0 ? `<div class="text-center py-8 text-xs text-slate-500">Nessuna prenotazione in questa data.</div>` : dayBookings.sort((a,b)=>a.start.localeCompare(b.start)).map(b => `
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2 ${b.status === 'cancelled' ? 'opacity-60' : ''}">
               <div>
                 <div class="text-xs font-extrabold text-indigo-400">${b.start} – ${b.end} • ${b.resource}</div>
-                <div class="font-bold text-sm text-white">${b.title} (${b.guests} ospiti)</div>
+                <div class="font-bold text-sm text-white">${b.title} (${b.guests} ospiti) <span class="text-[10px] text-slate-500">· ${b.status === 'closed' ? 'CHIUSA' : b.status === 'cancelled' ? 'ANNULLATA' : 'APERTA'}</span></div><div class="text-[11px] text-slate-500">${b.phone || ''}${b.email ? ' · '+b.email : ''}${b.notes ? ' · '+b.notes : ''}</div>
               </div>
-              <span class="px-2.5 py-1 rounded-full text-xs font-bold ${b.deposit === 'paid' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}">
-                ${b.deposit === 'paid' ? 'Caparra OK' : 'In Attesa Caparra'}
-              </span>
+              <div class="flex flex-wrap items-center gap-2"><span class="px-2.5 py-1 rounded-full text-xs font-bold ${b.paymentStatus === 'paid' ? 'bg-emerald-500/20 text-emerald-300' : bookingPaymentDue(b) ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-700 text-slate-300'}">${b.paymentStatus === 'paid' ? '✅ Saldato' : bookingPaymentDue(b) ? '💳 Saldo disponibile' : '⏳ Saldo non ancora disponibile'}</span>${b.status !== 'closed' && b.status !== 'cancelled' ? `<button onclick="closeBooking('${b.id}')" class="px-2 py-1 rounded-lg bg-slate-700 text-slate-200 text-[11px] font-bold">Chiudi</button><button onclick="cancelBooking('${b.id}')" class="px-2 py-1 rounded-lg bg-rose-600/20 text-rose-300 text-[11px] font-bold">Annulla</button>` : ''}${b.status !== 'closed' && b.status !== 'cancelled' && b.paymentStatus !== 'paid' && bookingPaymentDue(b) && bookingAmount(b) > 0 ? `<button onclick="settleBooking('${b.id}', 'POS Carta')" class="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">💳 Carta € ${bookingAmount(b).toFixed(2)}</button><button onclick="settleBooking('${b.id}', 'Contanti')" class="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold">💵 Contanti</button>` : ''}</div>
             </div>
           `).join("")}
         </div>
@@ -1133,7 +1206,7 @@
     const v = id => document.getElementById(id).value;
     const start = v("bkStart"), end = v("bkEnd"), resource = v("bkResource");
     if (end <= start) return notifyAdmin("⚠️ L'ora di fine deve essere dopo l'inizio.");
-    if (calendarDate < new Date().toLocaleDateString("sv")) return notifyAdmin("⚠️ Data già passata.");
+    if (calendarDate < appNow().toLocaleDateString("sv")) return notifyAdmin("⚠️ Data già passata.");
     const busy = state.bookings.find(b => b.date === calendarDate && b.resource === resource && start < b.end && end > b.start);
     if (busy) return notifyAdmin(`⛔ ${resource} già occupata dalle ${busy.start} alle ${busy.end}.`);
     state.bookings.unshift({
@@ -1144,65 +1217,113 @@
       resource: document.getElementById("bkResource").value,
       title: document.getElementById("bkTitle").value.trim(),
       guests: Number(document.getElementById("bkGuests").value) || 4,
-      deposit: "paid",
+      phone: document.getElementById("bkPhone").value.trim(), email: document.getElementById("bkEmail").value.trim(),
+      deposit: document.getElementById("bkDeposit").value,
+      totalAmount: Number(document.getElementById("bkTotal").value) || 0,
+      paymentStatus: "unpaid",
       depositAmount: 50,
-      notes: ""
+      notes: document.getElementById("bkNotes").value.trim(), status: "open"
     });
     await syncEngine.pushFullSnapshot(false);
     renderAll();
     notifyAdmin("📅 Prenotazione salvata!");
   }
+  async function settleBooking(id, method) {
+    const booking = state.bookings.find(b => b.id === id);
+    if (!booking || booking.paymentStatus === "paid") return notifyAdmin("ℹ️ Questa prenotazione risulta già saldata.");
+    if (!bookingPaymentDue(booking)) return notifyAdmin("⏳ Il saldo sarà disponibile 30 minuti prima dell’inizio.");
+    const amount = bookingAmount(booking);
+    if (amount <= 0) return notifyAdmin("⚠️ Inserisci prima il totale da saldare nella prenotazione.");
+    if (!confirm(`Confermi il saldo di € ${amount.toFixed(2)} con ${method}?`)) return;
+    booking.paymentStatus = "paid";
+    booking.paymentMethod = method;
+    booking.paidAt = appNow().toISOString();
+    state.auditLogs.unshift({ id: "LOG-" + Date.now(), time: appNow().toLocaleTimeString("it-IT"), role: currentOperator.fullName, module: "Prenotazioni", action: `Saldo prenotazione ${booking.id}: € ${amount.toFixed(2)} (${method})` });
+    await syncEngine.pushFullSnapshot(false);
+    renderAll();
+    notifyAdmin(`✅ Prenotazione ${booking.id} saldata: € ${amount.toFixed(2)}.`);
+  }
+  async function removeBooking(id) { if (!confirm('Rimuovere questa prenotazione?')) return; state.bookings = state.bookings.filter(b=>b.id!==id); await syncEngine.pushFullSnapshot(false); renderAll(); }
+  async function setBookingStatus(id, status) { const b = state.bookings.find(x => x.id === id); if (!b) return; b.status = status; await syncEngine.pushFullSnapshot(false); renderAll(); notifyAdmin(status === 'closed' ? '✅ Prenotazione chiusa.' : '↩️ Prenotazione annullata.'); }
+  async function closeBooking(id) { await setBookingStatus(id, 'closed'); }
+  async function cancelBooking(id) { if (confirm('Annullare questa prenotazione?')) await setBookingStatus(id, 'cancelled'); }
+  async function cleanupClosedBookings() { const n = state.bookings.filter(b => b.status === 'closed' || b.status === 'cancelled').length; if (!n) return notifyAdmin('ℹ️ Non ci sono prenotazioni chiuse o annullate.'); if (!confirm(`Cancellare ${n} prenotazioni chiuse o annullate?`)) return; state.bookings = state.bookings.filter(b => b.status !== 'closed' && b.status !== 'cancelled'); await syncEngine.pushFullSnapshot(false); renderAll(); notifyAdmin(`🗑️ ${n} prenotazioni eliminate.`); }
 
   // =========================================================================
   // 9. MODULO 11: PREVENTIVI EVENTI
   // =========================================================================
+  let quoteSearch = "";
+  const quoteStatus = { draft: ["Bozza", "bg-slate-700 text-slate-200"], sent: ["Inviato", "bg-blue-500/20 text-blue-300"], confirmed: ["Confermato", "bg-emerald-500/20 text-emerald-300"], closed: ["Chiuso", "bg-cyan-500/20 text-cyan-300"], cancelled: ["Annullato", "bg-rose-500/20 text-rose-300"] };
   function renderM11() {
+    const search = quoteSearch.trim().toLowerCase();
+    const quotes = (state.quotes || []).filter(q => !search || `${q.clientName || ""} ${q.eventType || ""} ${q.id || ""}`.toLowerCase().includes(search));
     return `
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5">
-          <h2 class="font-extrabold text-base text-white mb-3">🧾 Crea Preventivo Festa / Evento</h2>
+          <h2 class="font-extrabold text-base text-white mb-1">🧾 Nuovo preventivo evento</h2><p class="text-xs text-slate-400 mb-4">Inserisci i dati, controlla il totale e salva il preventivo come bozza.</p>
           <form onsubmit="createQuote(event)" class="space-y-3 text-xs">
-            <input id="qtClient" type="text" required placeholder="Nome Cliente" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white" />
-            <div class="grid grid-cols-2 gap-2">
-              <input id="qtGuests" type="number" min="4" max="100" value="15" placeholder="N° Ospiti" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" />
-              <input id="qtHours" type="number" min="1" max="6" value="2" placeholder="Ore VR/Gaming" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" />
-            </div>
-            <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-3 rounded-xl">Calcola e Salva Preventivo</button>
+            <label class="block font-bold text-slate-300">Nome cliente *<input id="qtClient" type="text" required maxlength="100" placeholder="Es. Giulia Ferretti" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white" /></label>
+            <label class="block font-bold text-slate-300">Tipo evento *<input id="qtEventType" type="text" required maxlength="80" placeholder="Es. Compleanno, laurea, torneo…" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white" /></label>
+            <div class="grid grid-cols-2 gap-2"><label class="block font-bold text-slate-300">Data evento *<input id="qtDate" type="date" required value="${appNow().toISOString().slice(0,10)}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="block font-bold text-slate-300">Ora inizio *<input id="qtStart" type="time" required value="18:00" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label></div>
+            <label class="block font-bold text-slate-300">Sala / postazione<input id="qtRoom" type="text" maxlength="80" placeholder="Es. Sala Feste VIP" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label>
+            <div class="grid grid-cols-2 gap-2"><label class="block font-bold text-slate-300">Numero ospiti *<input id="qtGuests" type="number" min="1" max="500" required value="15" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="block font-bold text-slate-300">Ore VR/Gaming *<input id="qtHours" type="number" min="0" max="24" step="0.5" required value="2" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label></div>
+            <label class="block font-bold text-slate-300">Sconto (%)<input id="qtDiscount" type="number" min="0" max="100" step="1" value="0" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label>
+            <label class="block font-bold text-slate-300">Note operative<textarea id="qtNotes" rows="3" maxlength="500" placeholder="Allergie, torta, orari, richieste speciali…" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white"></textarea></label>
+            <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-3 rounded-xl">💾 Calcola e salva bozza</button>
           </form>
         </div>
         <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-          <h2 class="font-extrabold text-base text-white">📄 Preventivi Emessi</h2>
-          ${state.quotes.map(q => `
-            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
-              <div>
-                <div class="font-bold text-sm text-white">${q.clientName} (${q.guests} ospiti)</div>
-                <div class="text-xs text-slate-400">${q.id} • ${q.gamingHours}h Gaming & Buffet</div>
-              </div>
-              <div class="font-extrabold text-lg text-emerald-400">€ ${q.total.toFixed(2)}</div>
-            </div>
-          `).join("")}
+          <div class="flex flex-wrap items-center justify-between gap-2"><div><h2 class="font-extrabold text-base text-white">📄 Preventivi ed eventi</h2><p class="text-xs text-slate-400">Cerca, conferma, chiudi o annulla ogni proposta.</p></div><div class="flex flex-wrap items-center gap-2"><span class="text-xs text-indigo-300 font-bold">${quotes.length} risultati</span><button onclick="cleanupClosedQuotes()" class="px-2.5 py-1.5 rounded-lg bg-rose-600/20 text-rose-300 text-[11px] font-bold">🗑️ Cancella chiusi/annullati</button><button onclick="cleanupAllQuotes()" class="px-2.5 py-1.5 rounded-lg bg-red-700 text-white text-[11px] font-bold">⚠️ Cancella tutti</button></div></div>
+          <label class="block text-xs font-bold text-slate-300">Cerca per cliente, evento o codice<input id="quoteSearch" value="${safeAttr(quoteSearch)}" onchange="quoteSearch=this.value; renderAll()" placeholder="Scrivi almeno una parte del nome e premi Invio…" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white" /></label>
+          ${quotes.length === 0 ? `<div class="text-center py-10 text-sm text-slate-500">Nessun preventivo trovato. Prova a cambiare la ricerca.</div>` : quotes.map(q => { const meta = quoteStatus[q.status || "draft"] || quoteStatus.draft; const total = Number(q.total) || 0; return `<div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-3"><div class="flex flex-wrap items-start justify-between gap-2"><div><div class="font-extrabold text-sm text-white">${q.clientName || "Cliente senza nome"}</div><div class="text-xs text-slate-400">${q.id} · ${q.eventType || "Evento"} · ${q.guests || 0} ospiti</div><div class="text-xs text-slate-500 mt-1">${q.eventDate ? `📅 ${q.eventDate} ${q.eventStart || ""}` : "Data da definire"}${q.room ? ` · 📍 ${q.room}` : ""}</div></div><div class="text-right"><span class="inline-block px-2.5 py-1 rounded-full text-[11px] font-bold ${meta[1]}">${meta[0]}</span><div class="font-extrabold text-lg text-emerald-400 mt-1">€ ${total.toFixed(2)}</div></div></div><div class="text-xs text-slate-300 bg-slate-900 rounded-xl p-2.5">${q.notes || "Nessuna nota operativa"}</div><div class="flex flex-wrap gap-2">${(q.status || "draft") !== "confirmed" && (q.status || "draft") !== "cancelled" && q.status !== "closed" ? `<button onclick="confirmQuote('${q.id}')" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">✅ Conferma</button><button onclick="cancelQuote('${q.id}')" class="px-3 py-2 rounded-xl bg-rose-600/20 text-rose-300 text-xs font-bold">✕ Annulla</button>` : ""}${q.status === "confirmed" ? `<button onclick="closeQuote('${q.id}')" class="px-3 py-2 rounded-xl bg-cyan-600/20 text-cyan-300 text-xs font-bold">✅ Chiudi evento</button>` : ""}${q.status === "cancelled" ? `<button onclick="reopenQuote('${q.id}')" class="px-3 py-2 rounded-xl bg-slate-700 text-white text-xs font-bold">↩ Riapri</button>` : ""}</div></div>`; }).join("")}
         </div>
-      </div>
-    `;
+      </div>`;
   }
 
   async function createQuote(e) {
     e.preventDefault();
     const clientName = document.getElementById("qtClient").value.trim();
-    const guests = Number(document.getElementById("qtGuests").value) || 15;
-    const hours = Number(document.getElementById("qtHours").value) || 2;
-    const total = Number(((guests * 16) + (hours * 75)).toFixed(2));
+    const guests = Number(document.getElementById("qtGuests").value);
+    const hours = Number(document.getElementById("qtHours").value);
+    const discountPct = Math.max(0, Math.min(100, Number(document.getElementById("qtDiscount").value) || 0));
+    if (!clientName || !Number.isFinite(guests) || guests < 1 || !Number.isFinite(hours) || hours < 0) return notifyAdmin("⚠️ Controlla nome, ospiti e ore dell’evento.");
+    const total = Number((((guests * 16) + (hours * 75)) * (1 - discountPct / 100)).toFixed(2));
     state.quotes.unshift({
       id: "QT-" + Date.now().toString().slice(-4),
       clientName,
+      eventType: document.getElementById("qtEventType").value.trim(),
+      eventDate: document.getElementById("qtDate").value,
+      eventStart: document.getElementById("qtStart").value,
+      room: document.getElementById("qtRoom").value.trim(),
       guests,
       gamingHours: hours,
-      total
+      discountPct,
+      total,
+      notes: document.getElementById("qtNotes").value.trim(),
+      status: "draft",
+      createdAt: appNow().toISOString()
     });
     await syncEngine.pushFullSnapshot(false);
     renderAll();
     notifyAdmin(`🧾 Preventivo per ${clientName} salvato (€ ${total.toFixed(2)})!`);
   }
+
+  async function updateQuoteStatus(id, status) {
+    const quote = (state.quotes || []).find(q => q.id === id);
+    if (!quote) return;
+    quote.status = status;
+    quote.updatedAt = appNow().toISOString();
+    state.auditLogs.unshift({ id: "LOG-" + Date.now(), time: appNow().toLocaleTimeString("it-IT"), role: currentOperator.fullName, module: "Preventivi", action: `Preventivo ${id} -> ${(quoteStatus[status] || [status])[0]}` });
+    await syncEngine.pushFullSnapshot(false);
+    renderAll();
+    notifyAdmin(`✅ Preventivo ${id}: ${(quoteStatus[status] || [status])[0]}.`);
+  }
+  async function confirmQuote(id) { const q = (state.quotes || []).find(x => x.id === id); if (q && confirm(`Confermare il preventivo di ${q.clientName}?`)) await updateQuoteStatus(id, "confirmed"); }
+  async function cancelQuote(id) { const q = (state.quotes || []).find(x => x.id === id); if (q && confirm(`Annullare il preventivo di ${q.clientName}?`)) await updateQuoteStatus(id, "cancelled"); }
+  async function reopenQuote(id) { await updateQuoteStatus(id, "draft"); }
+  async function closeQuote(id) { if (confirm('Chiudere questo evento?')) await updateQuoteStatus(id, 'closed'); }
+  async function cleanupClosedQuotes() { const n = (state.quotes || []).filter(q => q.status === 'closed' || q.status === 'cancelled').length; if (!n) return notifyAdmin('ℹ️ Non ci sono preventivi chiusi o annullati.'); if (!confirm(`Cancellare ${n} preventivi chiusi o annullati?`)) return; state.quotes = state.quotes.filter(q => q.status !== 'closed' && q.status !== 'cancelled'); await syncEngine.pushFullSnapshot(false); renderAll(); notifyAdmin(`🗑️ ${n} preventivi eliminati.`); }
+  async function cleanupAllQuotes() { const n = (state.quotes || []).length; if (!n) return notifyAdmin('ℹ️ La lista preventivi è già vuota.'); if (!confirm(`Cancellare TUTTI i ${n} preventivi? Questa operazione non si può annullare.`)) return; if (!confirm('Confermi definitivamente la cancellazione di tutti i preventivi?')) return; state.quotes = []; await syncEngine.pushFullSnapshot(false); renderAll(); notifyAdmin(`🗑️ ${n} preventivi eliminati dalla lista.`); }
 
   // =========================================================================
   // 10. MODULO 12: CLIENTI, GESTIONE OPERATORI (SICUREZZA) & LOG
@@ -1221,18 +1342,19 @@
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
               <form onsubmit="addOperatorAccount(event)" class="lg:col-span-5 bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-3 text-xs">
                 <div class="font-bold text-sm text-indigo-300">➕ Nuovo Account Operatore</div>
-                <input id="opFullName" type="text" required placeholder="Nome e Ruolo (es. Chiara - Cassa Sera)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
-                <div class="grid grid-cols-2 gap-2">
-                  <input id="opUsername" type="text" required placeholder="Username (es. cassa2)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
-                  <input id="opPin" type="text" required placeholder="PIN (es. 4444)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
-                </div>
+                  <div class="grid grid-cols-2 gap-2"><input id="opFirstName" type="text" required placeholder="Nome" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" /><input id="opLastName" type="text" required placeholder="Cognome" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" /></div>
+                  <input id="opFullName" type="hidden" />
+                  <input id="opPhone" type="tel" required placeholder="Numero di telefono" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+                  <input id="opEmail" type="email" required placeholder="Email per invio credenziali" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+                <input id="opUsername" type="text" required placeholder="Username (es. cassa2)" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+                <p class="text-[11px] text-slate-500">Il dipendente imposterà il proprio PIN tramite un link personale valido 24 ore.</p>
                 <select id="opRole" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white">
                   <option value="Cassiere">Cassiere (Incassi + Tavoli)</option>
                   <option value="Cameriere">Cameriere (Solo Tavoli & Comande)</option>
                   <option value="Event Manager">Event Manager (Sale & Preventivi)</option>
                   <option value="Admin">Admin (Accesso Completo)</option>
                 </select>
-                <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl">Crea Operatore</button>
+                <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold py-2.5 rounded-xl">Crea e invia invito</button>
               </form>
 
               <div class="lg:col-span-7 space-y-2">
@@ -1240,14 +1362,14 @@
                   <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div>
                       <div class="font-bold text-sm text-white">${op.fullName}</div>
-                      <div class="text-slate-400">Username: <b class="text-indigo-300">${op.username}</b> • PIN: <b class="text-amber-300">••••</b> • Ruolo: <b>${op.role}</b></div>
+                <div class="text-slate-400">Username: <b class="text-indigo-300">${op.username}</b> • Ruolo: <b>${op.role}</b> · ${op.email || 'email non inserita'}</div>
                     </div>
                     ${op.id !== "OP1" ? `
-                      <button onclick="toggleOperatorActive('${op.id}')" class="px-3 py-1.5 rounded-lg font-bold ${
+                      <div class="flex flex-wrap gap-2"><button onclick="toggleOperatorActive('${op.id}')" class="px-3 py-1.5 rounded-lg font-bold ${
                         op.active !== false ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
                       }">
-                        ${op.active !== false ? '🟢 Attivo' : '⛔ Disabilitato'}
-                      </button>
+                        ${op.status === 'pending' ? '✉️ Invito pendente' : op.active !== false ? '🟢 Attivo' : '⛔ Disabilitato'}
+                      </button><button onclick="deleteOperatorAccount('${op.id}')" class="px-3 py-1.5 rounded-lg bg-rose-600/20 text-rose-300 font-bold">🗑️ Elimina</button></div>
                     ` : `<span class="text-[11px] text-slate-500 font-semibold">Admin Principale</span>`}
                   </div>
                 `).join("")}
@@ -1291,28 +1413,37 @@
 
   async function addOperatorAccount(e) {
     e.preventDefault();
-    const fullName = document.getElementById("opFullName").value.trim();
+    const firstName = document.getElementById("opFirstName").value.trim();
+    const lastName = document.getElementById("opLastName").value.trim();
+    const fullName = `${firstName} ${lastName}`.trim();
+    const phone = document.getElementById("opPhone").value.trim();
+    const email = document.getElementById("opEmail").value.trim().toLowerCase();
     const username = document.getElementById("opUsername").value.trim().toLowerCase();
-    const pin = document.getElementById("opPin").value.trim();
     const role = document.getElementById("opRole").value;
-    if (!fullName || !username || !pin) return;
+    if (!firstName || !lastName || !phone || !fullName || !username) return notifyAdmin("⚠️ Compila tutti i campi del dipendente.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return notifyAdmin("⚠️ Inserisci un indirizzo email valido.");
+    try { const vr = await fetch('/api/verify-email', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email}) }); const vd = await vr.json(); if (!vr.ok || !vd.valid) return notifyAdmin(`⚠️ Email non verificata: ${vd.error || 'dominio non raggiungibile'}.`); } catch (_) { return notifyAdmin('⚠️ Impossibile verificare l’email: controlla la connessione.'); }
 
     if (state.operators.some(o => o.username.toLowerCase() === username)) {
       notifyAdmin("⚠️ Username già esistente!");
       return;
     }
 
+    const inviteResponse = await fetch('/api/operator-invite', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username, fullName, phone, email, role }) });
+    const inviteData = await inviteResponse.json();
+    if (!inviteResponse.ok) return notifyAdmin(`⚠️ Invito non creato: ${inviteData.error || 'errore server'}.`);
     state.operators.push({
       id: "OP-" + Date.now().toString().slice(-4),
       username,
-      pin,
       fullName,
       role,
-      active: true
+      active: false, status: "pending", firstName, lastName, phone, email, emailVerified: true, inviteSentAt: Date.now()
     });
     await syncEngine.pushFullSnapshot(false);
     renderAll();
-    notifyAdmin(`✅ Operatore <b>${fullName}</b> (${username}) creato!`);
+    try { await navigator.clipboard.writeText(inviteData.inviteUrl); } catch (_) {}
+    notifyAdmin(`✅ Invito creato per <b>${fullName}</b>. Link copiato negli appunti; apri la mail precompilata per inviarlo.`);
+    window.location.href = inviteData.mailto;
   }
 
   async function toggleOperatorActive(opId) {
@@ -1323,14 +1454,27 @@
     renderAll();
     notifyAdmin(`🔄 Stato operatore ${op.username} aggiornato.`);
   }
+  async function deleteOperatorAccount(opId) {
+    const op = state.operators.find(o => o.id === opId);
+    if (!op || op.id === "OP1") return notifyAdmin("⛔ L’Admin principale non può essere eliminato.");
+    if (!confirm(`Eliminare definitivamente l’utente ${op.fullName} (${op.username})?`)) return;
+    const res = await fetch('/api/operator-delete', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username: op.username }) });
+    if (!res.ok) return notifyAdmin('⛔ Eliminazione non riuscita.');
+    state.operators = state.operators.filter(x => x.id !== opId);
+    await syncEngine.pushFullSnapshot(false);
+    renderAll();
+    notifyAdmin(`🗑️ Utente ${op.username} eliminato.`);
+  }
 
   // =========================================================================
   // 11. QR CODES MODAL
   // =========================================================================
   async function showQrModal() {
     const tableTokens = await (await fetch("/api/tokens")).json();
-    const baseDir = `http://${syncEngine.lanIp}:${syncEngine.lanPort}/`;
+    const host = syncEngine.lanIp || location.hostname;
+    const baseDir = `${location.protocol}//${host}:${syncEngine.lanPort || location.port || 8081}/`;
     const grid = document.getElementById("qrGrid");
+    document.getElementById('qrBaseUrlNote').textContent = `Apri ${baseDir} sul telefono collegato alla stessa rete Wi‑Fi. Se Safari non apre il link, verifica che il PC e l’iPhone siano sulla stessa rete e che la porta ${syncEngine.lanPort || 8081} sia consentita.`;
     grid.innerHTML = state.tables.map(t => {
       const targetUrl = `${baseDir}ambiente2_menu_qr.html?k=${tableTokens[t.id]}`;
       const svg = QRCodeSVG.toSVG(targetUrl, 4);
@@ -1397,10 +1541,12 @@
     }
 
     const net = await syncEngine.initNetworkSync();
+    calendarDate = appNow().toISOString().slice(0, 10);
     if (net.serverMode) {
       document.getElementById("lanStatusTitle").textContent = `Wi-Fi LAN Attivo (${net.lanIp})`;
       document.getElementById("lanStatusSub").textContent = `Smartphone: http://${net.lanIp}:${net.lanPort}/ambiente2_menu_qr.html`;
     }
 
     applySessionUI();
+    setInterval(() => { if (currentOperator && currentModule === "m10") renderAll(); }, 30000);
   });

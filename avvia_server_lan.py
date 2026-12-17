@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Infinity Manager v3: server LAN con login, QR firmati e scontrini PDF."""
-import base64, hashlib, hmac, json, os, re, secrets, socket, sqlite3, threading, time
+import base64, hashlib, hmac, json, os, re, secrets, socket, sqlite3, threading, time, shutil
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(BASE)
-PORT, ITER = 8080, 600_000
-DB, STATE, KEY, OUT = "credenziali.db", "infinity_lan_state.json", "secret.key", "scontrini"
+PORT, ITER = int(os.environ.get("INFINITY_PORT", "8081")), 600_000
+DB, STATE, KEY, OUT, BACKUPS = "credenziali.db", "infinity_lan_state.json", "secret.key", "scontrini", "backup"
 LOCK, SESSIONS, FAILS = threading.RLock(), {}, {}
 
 def db(sql, args=()):
@@ -33,6 +33,7 @@ DEFAULT_USERS = {"admin": ("OP1", "Admin"), "cassa1": ("OP2", "Cassiere"),
 def init():
     os.makedirs(OUT, exist_ok=True)
     db("CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt BLOB, hash BLOB)")
+    db("CREATE TABLE IF NOT EXISTS account_invites (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, full_name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT, role TEXT NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER)")
     if not db("SELECT 1 FROM users"):
         print("\n  PIN INIZIALI (annotali ora, non verranno più mostrati):")
         for u in DEFAULT_USERS:
@@ -42,6 +43,12 @@ def init():
     if not os.path.exists(KEY):
         with open(KEY, "wb") as f:
             f.write(secrets.token_bytes(32))
+
+def invite_hash(token_value):
+    return hashlib.sha256(str(token_value).encode()).hexdigest()
+
+def public_base_url():
+    return os.environ.get("INFINITY_PUBLIC_URL", f"http://{local_ip()}:{PORT}").rstrip("/")
 
 def token(table_id):
     with open(KEY, "rb") as f:
@@ -56,6 +63,13 @@ def load():
         return {"snapshot": None, "events": []}
 
 def save(d):
+    os.makedirs(BACKUPS, exist_ok=True)
+    if os.path.exists(STATE):
+        shutil.copy2(STATE, os.path.join(BACKUPS, f"infinity_lan_state_{int(time.time())}.json"))
+        old = sorted((os.path.join(BACKUPS, f) for f in os.listdir(BACKUPS) if f.startswith("infinity_lan_state_") and f.endswith(".json")), key=os.path.getmtime)
+        for path in old[:-30]:
+            try: os.remove(path)
+            except OSError: pass
     with open(STATE + ".tmp", "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False)
     os.replace(STATE + ".tmp", STATE)
@@ -93,8 +107,10 @@ def make_pdf(path, lines):
         f.write(out)
 
 def new_order(d, t, body):
+    if t.get("available", True) is False:
+        raise ValueError("Questa postazione non è disponibile")
     name = clean(body.get("name"), 30)
-    catalog = {c["id"]: c for c in d["snapshot"]["catalog"] if c.get("available", True)}
+    catalog = {c["id"]: c for c in catalog_for_customer(d["snapshot"]) if c.get("available", True)}
     items = []
     for i in body.get("items", [])[:40]:
         c, q = catalog.get(i.get("id")), i.get("qty")
@@ -118,6 +134,24 @@ def new_order(d, t, body):
     make_pdf(os.path.join(OUT, f"{now:%Y%m%d_%H%M%S}_{order['id']}.pdf"), lines)
     add_event(d, "NEW_QR_ORDER", {"order": order})
     return order
+
+def catalog_for_customer(snapshot):
+    inventory = snapshot.get("inventory", [])
+    def has_stock(link):
+        try:
+            required = max(0, float(link.get("qty", 0) or 0))
+            stock = next((float(i.get("stock", 0) or 0) for i in inventory if i.get("id") == link.get("inventoryId")), None)
+            return stock is not None and stock >= required
+        except (TypeError, ValueError):
+            return False
+    result = []
+    for item in snapshot.get("catalog", []):
+        copy = dict(item)
+        links = item.get("ingredients", [])
+        if copy.get("available", True) and links:
+            copy["available"] = all(has_stock(link) for link in links)
+        result.append(copy)
+    return result
 
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -147,6 +181,8 @@ class Handler(SimpleHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/api/ping":
             return self.reply({"ok": True, "ip": local_ip(), "port": PORT})
+        if u.path == "/api/time":
+            return self.reply({"now": int(time.time() * 1000), "iso": datetime.now().isoformat(timespec="seconds")})
         if u.path == "/api/table":
             with LOCK:
                 d = load()
@@ -157,7 +193,7 @@ class Handler(SimpleHTTPRequestHandler):
                 done = set(s.get("processedEventIds", []))
                 orders = s.get("qrOrders", []) + [e["payload"]["order"] for e in d["events"]
                          if e["type"] == "NEW_QR_ORDER" and e["id"] not in done]
-                return self.reply({"table": t, "catalog": s["catalog"],
+                return self.reply({"table": t, "catalog": catalog_for_customer(s),
                                    "orders": [o for o in orders if o["tableId"] == t["id"] and o["status"] != "paid"]})
         if u.path in ("/api/sync", "/api/tokens"):
             if not self.session():
@@ -169,7 +205,7 @@ class Handler(SimpleHTTPRequestHandler):
         # Solo file web: database, chiave, stato e scontrini non sono scaricabili
         if u.path == "/":
             self.path = "/index.html"
-        elif not re.fullmatch(r"/(css/|js/)?[\w-]+\.(html|css|js)", u.path):
+        elif not re.fullmatch(r"/(css/|js/)?[\w-]+\.(html|css|js)|/img/[\w.-]+\.(png|jpg|jpeg|jfif|svg|webp)", u.path, re.IGNORECASE):
             return self.send_error(404)
         super().do_GET()
 
@@ -186,6 +222,38 @@ class Handler(SimpleHTTPRequestHandler):
 
     def route(self, path, body):
         d = load()
+        if path == "/api/activate-account":
+            token_value = str(body.get("token", ""))
+            username = clean(body.get("username"), 40).lower()
+            pin = str(body.get("pin", "")).strip()
+            if not token_value or len(pin) < 6 or not re.fullmatch(r"[A-Za-z0-9._-]{3,40}", username):
+                return self.reply({"error": "Dati di attivazione non validi"}, 400)
+            invite = db("SELECT username, full_name, role, expires_at, used_at FROM account_invites WHERE token_hash=?", (invite_hash(token_value),))
+            if not invite or invite[0][4] or invite[0][3] < int(time.time()):
+                return self.reply({"error": "Link scaduto, già usato o non valido"}, 400)
+            if invite[0][0] != username:
+                return self.reply({"error": "Username non corrispondente all’invito"}, 400)
+            set_pin(username, pin)
+            snapshot = d.get("snapshot") or {}
+            for op in snapshot.get("operators", []):
+                if op.get("username", "").lower() == username:
+                    op["active"] = True
+                    op["status"] = "active"
+                    op["credentialsSetAt"] = int(time.time() * 1000)
+            d["snapshot"] = snapshot
+            save(d)
+            db("UPDATE account_invites SET used_at=? WHERE token_hash=?", (int(time.time()), invite_hash(token_value)))
+            return self.reply({"ok": True, "username": username})
+        if path == "/api/verify-email":
+            email = str(body.get("email", "")).strip().lower()
+            if not valid_email(email):
+                return self.reply({"valid": False, "error": "Formato email non valido"}, 400)
+            domain = email.rsplit("@", 1)[1]
+            try:
+                socket.gethostbyname(domain)
+            except OSError:
+                return self.reply({"valid": False, "error": "Dominio email non raggiungibile"}, 400)
+            return self.reply({"valid": True, "domain": domain})
         if path == "/api/login":
             user, ip = str(body["username"]).strip().lower(), self.client_address[0]
             count, until = FAILS.get(ip, (0, 0))
@@ -205,6 +273,8 @@ class Handler(SimpleHTTPRequestHandler):
             t = table_of(d, body.get("k", ""))
             if not t:
                 return self.reply({"error": "QR non valido per questo tavolo"}, 403)
+            if t.get("available", True) is False:
+                return self.reply({"error": "Questa postazione non è disponibile"}, 409)
             if path == "/api/order":
                 return self.reply({"order": new_order(d, t, body)})
             add_event(d, "SERVICE_ALERT", {"alert": {"id": "ALT-" + secrets.token_hex(4), "tableId": t["id"],
@@ -214,9 +284,37 @@ class Handler(SimpleHTTPRequestHandler):
         s = self.session()
         if not s:
             return self.reply({"error": "Non autorizzato"}, 401)
+        if path == "/api/operator-invite":
+            if s["role"] != "Admin":
+                return self.reply({"error": "Solo Admin"}, 403)
+            username = clean(body.get("username"), 40).lower()
+            full_name = clean(body.get("fullName"), 100)
+            email = str(body.get("email", "")).strip().lower()
+            phone = clean(body.get("phone"), 30)
+            role = clean(body.get("role"), 40)
+            if not username or not full_name or not valid_email(email) or not role:
+                return self.reply({"error": "Dati account incompleti"}, 400)
+            if db("SELECT 1 FROM users WHERE username=?", (username,)) or db("SELECT 1 FROM account_invites WHERE username=? AND used_at IS NULL AND expires_at>?", (username, int(time.time()))):
+                return self.reply({"error": "Esiste già un account o un invito attivo per questo username"}, 409)
+            raw_token = secrets.token_urlsafe(32)
+            db("INSERT INTO account_invites VALUES (?,?,?,?,?,?,?,NULL)", (invite_hash(raw_token), username, full_name, email, phone, role, int(time.time()) + 86400))
+            invite_url = public_base_url() + "/attiva_account.html?token=" + raw_token + "&username=" + username
+            return self.reply({"ok": True, "inviteUrl": invite_url, "email": email, "mailto": "mailto:" + email + "?subject=Attiva%20account%20Infinity%20Manager&body=" + invite_url})
         if path == "/api/event":
             d["events"] = (d["events"] + [body["event"]])[-200:]
             save(d)
+        elif path == "/api/operator-delete":
+            if s["role"] != "Admin":
+                return self.reply({"error": "Solo Admin"}, 403)
+            username = str(body.get("username", "")).strip().lower()
+            if not username or username == "admin":
+                return self.reply({"error": "Account non eliminabile"}, 400)
+            db("DELETE FROM users WHERE username=?", (username,))
+            db("DELETE FROM account_invites WHERE username=?", (username,))
+            SESSIONS_copy = [k for k, v in SESSIONS.items() if v.get("user") == username]
+            for key in SESSIONS_copy:
+                SESSIONS.pop(key, None)
+            return self.reply({"ok": True})
         elif path == "/api/snapshot":
             snap = body["snapshot"]
             for o in snap.get("operators", []):
@@ -238,6 +336,10 @@ def local_ip():
             return s.getsockname()[0]
     except OSError:
         return "127.0.0.1"
+
+def valid_email(value):
+    value = str(value or "").strip().lower()
+    return bool(re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", value))
 
 if __name__ == "__main__":
     init()

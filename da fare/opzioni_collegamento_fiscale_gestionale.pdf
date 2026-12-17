@@ -1,0 +1,298 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R] /Count 5 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Length 1304 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (COLLEGAMENTO DI INFINITY MANAGER AL SISTEMA FISCALE) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Le tre architetture possibili per corrispettivi, registratore telematico) Tj
+0 -16 Td
+/F1 9 Tf (e fatturazione elettronica) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (SINTESI DECISIONALE) Tj
+0 -16 Td
+/F1 9 Tf (Per un locale singolo con un solo registratore, il middleware del produttore) Tj
+0 -16 Td
+/F1 9 Tf (e normalmente il compromesso piu pratico. Per piu sedi, piu casse e fatture) Tj
+0 -16 Td
+/F1 9 Tf (elettroniche integrate, e piu adatta una piattaforma fiscale con API. Il) Tj
+0 -16 Td
+/F1 9 Tf (collegamento diretto e consigliabile solo quando il modello del registratore) Tj
+0 -16 Td
+/F1 9 Tf (e noto e il produttore fornisce documentazione e supporto tecnico.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (REGOLA FONDAMENTALE) Tj
+0 -16 Td
+/F1 9 Tf (Dopo il pagamento il gestionale deve inviare una transazione fiscale completa:) Tj
+0 -16 Td
+/F1 9 Tf (righe, quantita, prezzi, IVA, sconti e metodo di pagamento. Il sistema fiscale) Tj
+0 -16 Td
+/F1 9 Tf (restituisce lesito e il gestionale salva numero documento e identificativo.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Obiettivo: pagamento -> invio fiscale -> esito salvato -> documento tracciabile.) Tj
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 1294 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (1. COLLEGAMENTO DIRETTO AL REGISTRATORE TELEMATICO) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Flusso: Infinity Manager -> driver/protocollo -> RT -> esito fiscale) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (PREREQUISITI) Tj
+0 -16 Td
+/F1 9 Tf (- Marca e modello esatti del registratore) Tj
+0 -16 Td
+/F1 9 Tf (- SDK, driver o protocollo ufficiale) Tj
+0 -16 Td
+/F1 9 Tf (- Collegamento USB, seriale o Ethernet) Tj
+0 -16 Td
+/F1 9 Tf (- Gestione di annulli, resi, offline e ritrasmissioni) Tj
+0 -16 Td
+/F1 9 Tf (- Verifica tecnica con produttore o tecnico abilitato) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (VANTAGGI) Tj
+0 -16 Td
+/F1 9 Tf (- Controllo completo) Tj
+0 -16 Td
+/F1 9 Tf (- Nessun intermediario per la singola transazione) Tj
+0 -16 Td
+/F1 9 Tf (- Tempi rapidi in rete locale) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (SVANTAGGI) Tj
+0 -16 Td
+/F1 9 Tf (- Sviluppo e manutenzione complessi) Tj
+0 -16 Td
+/F1 9 Tf (- Protocolli diversi per ogni marca) Tj
+0 -16 Td
+/F1 9 Tf (- Maggiore responsabilita tecnica) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (QUANDO SCEGLIERLA) Tj
+0 -16 Td
+/F1 9 Tf (Un solo modello di registratore, documentazione ufficiale disponibile e) Tj
+0 -16 Td
+/F1 9 Tf (competenze tecniche per mantenere il collegamento.) Tj
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 1181 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (2. MIDDLEWARE DEL PRODUTTORE) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Flusso: Infinity Manager -> API middleware -> Registratore Telematico) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (PREREQUISITI) Tj
+0 -16 Td
+/F1 9 Tf (- Software ufficiale del produttore) Tj
+0 -16 Td
+/F1 9 Tf (- API key, certificato o credenziali) Tj
+0 -16 Td
+/F1 9 Tf (- Configurazione di registratore e POS) Tj
+0 -16 Td
+/F1 9 Tf (- Verifica di documento, reso e annullo) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (VANTAGGI) Tj
+0 -16 Td
+/F1 9 Tf (- Meno codice proprietario) Tj
+0 -16 Td
+/F1 9 Tf (- Hardware gestito dal produttore) Tj
+0 -16 Td
+/F1 9 Tf (- Migliore supporto a offline e riconnessioni) Tj
+0 -16 Td
+/F1 9 Tf (- Buon equilibrio per un locale singolo) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (SVANTAGGI) Tj
+0 -16 Td
+/F1 9 Tf (- Dipendenza dal produttore) Tj
+0 -16 Td
+/F1 9 Tf (- Possibili costi di licenza o assistenza) Tj
+0 -16 Td
+/F1 9 Tf (- Aggiornamenti del middleware da verificare) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (QUANDO SCEGLIERLA) Tj
+0 -16 Td
+/F1 9 Tf (Soluzione locale robusta senza sviluppare il protocollo fiscale da zero.) Tj
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 1284 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (3. PIATTAFORMA FISCALE TRAMITE API) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Flusso: Infinity Manager -> API HTTPS -> provider fiscale -> RT/SdI) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (PREREQUISITI) Tj
+0 -16 Td
+/F1 9 Tf (- Account aziendale e contratto con il provider) Tj
+0 -16 Td
+/F1 9 Tf (- API key o certificato) Tj
+0 -16 Td
+/F1 9 Tf (- URL pubblico HTTPS e webhook) Tj
+0 -16 Td
+/F1 9 Tf (- Configurazione di Partita IVA, aliquote e sedi) Tj
+0 -16 Td
+/F1 9 Tf (- Gestione GDPR e conservazione secondo contratto) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (VANTAGGI) Tj
+0 -16 Td
+/F1 9 Tf (- Sviluppo piu rapido) Tj
+0 -16 Td
+/F1 9 Tf (- Piu sedi e piu casse) Tj
+0 -16 Td
+/F1 9 Tf (- Corrispettivi e fatture elettroniche integrabili) Tj
+0 -16 Td
+/F1 9 Tf (- Gestione centralizzata di scarti e ritrasmissioni) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (SVANTAGGI) Tj
+0 -16 Td
+/F1 9 Tf (- Costo ricorrente) Tj
+0 -16 Td
+/F1 9 Tf (- Dipendenza dal provider) Tj
+0 -16 Td
+/F1 9 Tf (- Necessita di Internet) Tj
+0 -16 Td
+/F1 9 Tf (- Dati fiscali trattati da un terzo) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (QUANDO SCEGLIERLA) Tj
+0 -16 Td
+/F1 9 Tf (Crescita, accesso remoto, piu sedi o integrazione completa con fatture elettroniche.) Tj
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 1321 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (FLUSSO APPLICATIVO CONSIGLIATO) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (1. Ordine ricevuto: salvataggio operativo; nessun documento fiscale.) Tj
+0 -16 Td
+/F1 9 Tf (2. Pagamento completato: invio a RT o API fiscale.) Tj
+0 -16 Td
+/F1 9 Tf (3. Accettato: salvataggio esito, numero documento e identificativo.) Tj
+0 -16 Td
+/F1 9 Tf (4. Scartato: mostra errore, conserva il tentativo e ritrasmette.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (SCELTA PRATICA) Tj
+0 -16 Td
+/F1 9 Tf (Per Infinity Manager: iniziare con middleware del produttore se il locale usa) Tj
+0 -16 Td
+/F1 9 Tf (un solo RT. Valutare API fiscale quando servono piu sedi, piu casse o fatture.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (RIFERIMENTI UFFICIALI) Tj
+0 -16 Td
+/F1 9 Tf (Agenzia Entrate - Corrispettivi telematici:) Tj
+0 -16 Td
+/F1 9 Tf (agenziaentrate.gov.it/portale/documents/d/guest/memorizzazione_elettronica_e_trasmissione_telematica_corrispettivi_marzo25) Tj
+0 -16 Td
+/F1 9 Tf (Specifiche tecniche SdI:) Tj
+0 -16 Td
+/F1 9 Tf (agenziaentrate.gov.it/portale/documents/d/guest/allegato-a-specifiche-tecniche-vers-1-10) Tj
+0 -16 Td
+/F1 9 Tf (Portale Fatture e Corrispettivi:) Tj
+0 -16 Td
+/F1 9 Tf (assistenzafe.agenziaentrate.gov.it/FatturazioneUIKIT/fatture-e-corrispettiviassistenza-on-line-67.html) Tj
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 12 0 R >>
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000147 00000 n 
+0000000217 00000 n 
+0000001573 00000 n 
+0000001699 00000 n 
+0000003045 00000 n 
+0000003171 00000 n 
+0000004404 00000 n 
+0000004530 00000 n 
+0000005867 00000 n 
+0000005995 00000 n 
+0000007369 00000 n 
+trailer
+<< /Size 14 /Root 1 0 R >>
+startxref
+7497
+%%EOF

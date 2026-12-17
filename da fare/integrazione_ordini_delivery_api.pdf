@@ -1,0 +1,264 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R] /Count 6 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Length 931 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (INTEGRARE GLI ORDINI ONLINE IN INFINITY MANAGER) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Just Eat, Glovo, Too Good To Go e Deliveroo) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (API: COSA SIGNIFICA) Tj
+0 -16 Td
+/F1 9 Tf (LAPI e solo il canale di comunicazione: non basta copiarla nel gestionale.) Tj
+0 -16 Td
+/F1 9 Tf (Servono abilitazione del partner, credenziali, server HTTPS, webhook,) Tj
+0 -16 Td
+/F1 9 Tf (mappatura dei prodotti, gestione degli stati, magazzino, pagamenti e test.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (SCELTA CONSIGLIATA) Tj
+0 -16 Td
+/F1 9 Tf (Usare un aggregatore per ricevere tutti gli ordini con un unico formato.) Tj
+0 -16 Td
+/F1 9 Tf (Cosi Infinity Manager mantiene una sola integrazione e riduce errori e costi.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Flusso: piattaforme -> aggregatore -> Infinity Manager -> cucina, magazzino, report e fiscale) Tj
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 936 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (COSA SERVE OLTRE ALLAPI) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (1. Abilitazione commerciale) Tj
+0 -16 Td
+/F1 9 Tf (Richiedere accesso come partner e ottenere chiavi API, identificativo del locale e permessi.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (2. Server pubblico HTTPS) Tj
+0 -16 Td
+/F1 9 Tf (Le piattaforme devono poter inviare ordini al gestionale tramite webhook.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (3. Ricezione e gestione) Tj
+0 -16 Td
+/F1 9 Tf (Creare automaticamente lordine interno e mostrare una notifica alla cucina.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (4. Collegamento prodotti) Tj
+0 -16 Td
+/F1 9 Tf (Associare ogni articolo esterno al prodotto interno e ai suoi ingredienti.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (5. Stati sincronizzati) Tj
+0 -16 Td
+/F1 9 Tf (Ricevuto, accettato, rifiutato, in preparazione, pronto, ritirato/consegnato, annullato.) Tj
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 693 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (DATI DA SALVARE PER OGNI ORDINE) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (- Piattaforma e ID ordine esterno) Tj
+0 -16 Td
+/F1 9 Tf (- Sede e codice del locale) Tj
+0 -16 Td
+/F1 9 Tf (- Righe, varianti, quantita e note) Tj
+0 -16 Td
+/F1 9 Tf (- Totale lordo, commissione e totale netto) Tj
+0 -16 Td
+/F1 9 Tf (- Metodo di pagamento) Tj
+0 -16 Td
+/F1 9 Tf (- Orari di ricezione, preparazione e ritiro) Tj
+0 -16 Td
+/F1 9 Tf (- Stato attuale e storico degli aggiornamenti) Tj
+0 -16 Td
+/F1 9 Tf (- Payload originale per eventuali controlli) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (La combinazione piattaforma + ID esterno deve essere unica: impedisce duplicati.) Tj
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 803 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (MAPPATURA, MAGAZZINO E STATI) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Menu -> Collegamenti piattaforme) Tj
+0 -16 Td
+/F1 9 Tf (Per ogni prodotto interno associare gli ID di Just Eat, Glovo e Deliveroo,) Tj
+0 -16 Td
+/F1 9 Tf (prezzo, IVA, varianti, allergeni e disponibilita.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Quando lordine e confermato) Tj
+0 -16 Td
+/F1 9 Tf (Il gestionale scala gli ingredienti, verifica la quantita minima e puo rendere) Tj
+0 -16 Td
+/F1 9 Tf (non disponibile il prodotto esaurito.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Too Good To Go) Tj
+0 -16 Td
+/F1 9 Tf (Gestire le Surprise Bag come prodotti speciali con quantita, prezzo scontato,) Tj
+0 -16 Td
+/F1 9 Tf (fascia di ritiro, codice prenotazione e stato ritirata/non ritirata.) Tj
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 924 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (SICUREZZA, ERRORI E CONTABILITA) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Ogni webhook deve verificare autenticita e firma, salvare il payload,) Tj
+0 -16 Td
+/F1 9 Tf (riconoscere i duplicati e rispondere rapidamente.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Testare almeno: ordine duplicato, rete assente, prodotto esaurito, annullamento,) Tj
+0 -16 Td
+/F1 9 Tf (mancata risposta cucina, rimborso e riconnessione.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Separare sempre: totale cliente, commissione, rimborso, importo netto,) Tj
+0 -16 Td
+/F1 9 Tf (metodo di pagamento e stato fiscale. La registrazione fiscale va definita con il commercialista.) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 11 Tf (ROADMAP) Tj
+0 -16 Td
+/F1 9 Tf (1. Aggregatore  2. Schermata ordini online  3. Mappatura prodotti) Tj
+0 -16 Td
+/F1 9 Tf (4. Disponibilita e magazzino  5. Report commissioni  6. Fiscale) Tj
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 12 0 R >>
+endobj
+14 0 obj
+<< /Length 866 >>
+stream
+BT
+50 800 Td
+/F1 14 Tf (ESEMPI DI ENDPOINT WEBHOOK) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (POST /api/integrations/deliveroo/webhook) Tj
+0 -16 Td
+/F1 9 Tf (POST /api/integrations/glovo/webhook) Tj
+0 -16 Td
+/F1 9 Tf (POST /api/integrations/justeat/webhook) Tj
+0 -16 Td
+/F1 9 Tf (POST /api/integrations/tgtg/webhook) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Flusso di ciascun evento) Tj
+0 -16 Td
+/F1 9 Tf (1. Verifica firma) Tj
+0 -16 Td
+/F1 9 Tf (2. Salva il messaggio originale) Tj
+0 -16 Td
+/F1 9 Tf (3. Controlla se lordine esiste gia) Tj
+0 -16 Td
+/F1 9 Tf (4. Trasforma nel formato interno) Tj
+0 -16 Td
+/F1 9 Tf (5. Crea o aggiorna lordine) Tj
+0 -16 Td
+/F1 9 Tf (6. Notifica la cucina e risponde) Tj
+0 -16 Td
+/F1 9 Tf () Tj
+0 -16 Td
+/F1 9 Tf (Nota: Too Good To Go normalmente gestisce il ritiro di Surprise Bag, non la consegna di prodotti scelti.) Tj
+ET
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 14 0 R >>
+endobj
+xref
+0 16
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000154 00000 n 
+0000000224 00000 n 
+0000001206 00000 n 
+0000001332 00000 n 
+0000002319 00000 n 
+0000002445 00000 n 
+0000003189 00000 n 
+0000003315 00000 n 
+0000004170 00000 n 
+0000004298 00000 n 
+0000005274 00000 n 
+0000005402 00000 n 
+0000006320 00000 n 
+trailer
+<< /Size 16 /Root 1 0 R >>
+startxref
+6448
+%%EOF

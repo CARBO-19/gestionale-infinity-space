@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="it">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Attiva account — Infinity Manager</title><script src="https://cdn.tailwindcss.com"></script></head>
+<body class="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+  <main class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl">
+    <div class="flex items-center gap-3 mb-6"><img src="img/images.jfif" alt="Infinity Space" class="w-12 h-12 rounded-2xl object-cover"><div><h1 class="font-extrabold text-xl">Attiva il tuo account</h1><p class="text-xs text-slate-400">Infinity Manager</p></div></div>
+    <p class="text-sm text-slate-300 mb-5">Imposta il tuo username e il tuo PIN personale. Il link è utilizzabile una sola volta.</p>
+    <form id="activationForm" class="space-y-4">
+      <label class="block text-xs font-bold text-slate-300">Username<input id="username" required class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-3 text-white"></label>
+      <label class="block text-xs font-bold text-slate-300">PIN personale<input id="pin" required minlength="6" maxlength="64" type="password" placeholder="Almeno 6 caratteri" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-3 text-white"></label>
+      <label class="block text-xs font-bold text-slate-300">Ripeti PIN<input id="pin2" required minlength="6" maxlength="64" type="password" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-3 text-white"></label>
+      <div id="message" class="hidden rounded-xl px-3 py-3 text-sm"></div>
+      <button class="w-full bg-indigo-600 hover:bg-indigo-500 rounded-xl py-3 font-extrabold">Attiva account</button>
+    </form>
+  </main>
+<script>
+const params = new URLSearchParams(location.search);
+document.getElementById('username').value = params.get('username') || '';
+document.getElementById('activationForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const message = document.getElementById('message');
+  const pin = document.getElementById('pin').value;
+  if (pin !== document.getElementById('pin2').value) { message.textContent = 'I due PIN non coincidono.'; message.className = 'rounded-xl px-3 py-3 text-sm bg-rose-500/15 text-rose-300'; return; }
+  const response = await fetch('/api/activate-account', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ token: params.get('token') || '', username: document.getElementById('username').value.trim().toLowerCase(), pin }) });
+  const data = await response.json();
+  message.textContent = response.ok ? 'Account attivato. Puoi chiudere questa pagina e accedere dal gestionale.' : (data.error || 'Attivazione non riuscita.');
+  message.className = 'rounded-xl px-3 py-3 text-sm ' + (response.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300');
+  if (response.ok) document.querySelector('button').disabled = true;
+});
+</script></body></html>

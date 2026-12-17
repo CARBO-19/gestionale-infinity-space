@@ -274,6 +274,15 @@ const QRCodeSVG = (function() {
 const STORAGE_KEY = "infinity_manager_state_v2";
 const CHANNEL_NAME = "infinity_manager_bus_v2";
 
+function productIsAvailable(item, inventory = []) {
+  if (!item || item.available === false) return false;
+  if (!Array.isArray(item.ingredients) || item.ingredients.length === 0) return true;
+  return item.ingredients.every(link => {
+    const stock = inventory.find(i => i.id === link.inventoryId);
+    return stock && Number(stock.stock) >= Math.max(0, Number(link.qty) || 0);
+  });
+}
+
 function getDefaultState() {
   const now = Date.now();
   return {
@@ -281,10 +290,10 @@ function getDefaultState() {
     lastUpdated: now,
     processedEventIds: [],
     operators: [
-      { id: "OP1", username: "admin",  fullName: "Marco (Amministratore)", role: "Admin", active: true },
-      { id: "OP2", username: "cassa1", fullName: "Sara (Cassiera)",        role: "Cassiere", active: true },
-      { id: "OP3", username: "sala1",  fullName: "Luca (Cameriere)",       role: "Cameriere", active: true },
-      { id: "OP4", username: "eventi", fullName: "Giulia (Eventi)",        role: "Event Manager", active: true }
+      { id: "OP1", username: "admin",  fullName: "Marco (Amministratore)", role: "Admin", active: true, email: "" },
+      { id: "OP2", username: "cassa1", fullName: "Sara (Cassiera)",        role: "Cassiere", active: true, email: "" },
+      { id: "OP3", username: "sala1",  fullName: "Luca (Cameriere)",       role: "Cameriere", active: true, email: "" },
+      { id: "OP4", username: "eventi", fullName: "Giulia (Eventi)",        role: "Event Manager", active: true, email: "" }
     ],
     tables: [
       { id: "T1",   name: "Tavolo 01",        area: "Bistrot",    seats: 4, occupiedSeats: 2, status: "occupied", total: 28.50 },
@@ -411,6 +420,7 @@ function getDefaultState() {
         extras: ["Torta Personalizzata", "Torneo F1 Dedicato"],
         discountPct: 10,
         total: 612.00,
+        status: "draft",
         createdAt: "Oggi, 10:20"
       }
     ],
@@ -434,7 +444,7 @@ class InfinitySyncEngine {
     this.state = this.loadLocalState();
     this.serverMode = false;
     this.lanIp = null;
-    this.lanPort = 8080;
+    this.lanPort = 8081;
     this.channel = null;
 
     if ("BroadcastChannel" in window) {
@@ -490,7 +500,11 @@ class InfinitySyncEngine {
           if (info.ok) {
             this.serverMode = true;
             this.lanIp = info.ip;
-            this.lanPort = info.port || 8080;
+            this.lanPort = info.port || 8081;
+            try {
+              const clock = await fetch("/api/time", { cache: "no-store" }).then(r => r.json());
+              if (Number.isFinite(clock.now)) window.infinityServerTimeOffset = clock.now - Date.now();
+            } catch (e) {}
             await this.pullFromServer();
             setInterval(() => this.pullFromServer(), 1200);
           }
@@ -689,6 +703,9 @@ class InfinitySyncEngine {
       case "CATALOG_UPDATE": {
         if (p.action === "add" && p.item) {
           this.state.catalog.unshift(p.item);
+        } else if (p.action === "edit" && p.item) {
+          const item = this.state.catalog.find(i => i.id === p.item.id);
+          if (item) Object.assign(item, p.item);
         } else if (p.action === "remove" && p.itemId) {
           this.state.catalog = this.state.catalog.filter(i => i.id !== p.itemId);
         } else if (p.action === "toggle" && p.itemId) {
