@@ -6,24 +6,38 @@
 
   // POS Register State (for custom edits / split bills)
   let posCart = [];
+  let isolatedPosCart = [];
   let posTableId = "";
   let posDiscountPct = 0;
   let posSplitPeople = 1;
   let posCatFilter = "Tutti";
+  let posSearch = "";
   let menuManageSearch = "";
   let selectedNewEmoji = "🍣";
   let selectedTableIdForDrawer = "T1";
   let serverTimeOffset = 0;
+  let analyticsStart = "";
+  let analyticsEnd = "";
+  let analyticsGranularity = "day";
+  let analyticsCompare = true;
+  let analyticsDemoMode = false;
+  let analyticsDemoTransactions = [];
+  let autoCloseInProgress = false;
+  const pcDateKey = () => {
+    const d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  };
   const appNow = () => new Date(Date.now() + (window.infinityServerTimeOffset || serverTimeOffset));
   let calendarDate = appNow().toISOString().slice(0, 10);
   const safeAttr = (value) => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
+  const itemCost = item => Number(item.cost ?? state.catalog.find(c => c.id === item.id)?.cost ?? 0) || 0;
 
   // =========================================================================
   // 1. SICUREZZA & GESTIONE ACCESSI OPERATORE
   // =========================================================================
   const ROLE_PERMISSIONS = {
-    "Admin":         ["m07", "m08", "m_menu", "m06", "m09", "m10", "m11", "m12"],
-    "Cassiere":      ["m07", "m08", "m10", "m06"],
+    "Admin":         ["m07", "m08", "m_menu", "m06", "m09", "m10", "m11", "m12", "m13"],
+    "Cassiere":      ["m07", "m08", "m10", "m06", "m13"],
     "Cameriere":     ["m07", "m08"],
     "Event Manager": ["m06", "m10", "m11", "m12"]
   };
@@ -78,6 +92,7 @@
     syncEngine.pushFullSnapshot(false);
 
     applySessionUI();
+    checkAutomaticDayClose();
   }
 
   function logoutOperator() {
@@ -133,7 +148,8 @@
     { id: "m09",    group: "CONTROLLO & GESTIONE",   icon: "📦", label: "Magazzino & Costi",       sub: "Scorte materie prime e margine piatti / postazioni" },
     { id: "m10",    group: "CONTROLLO & GESTIONE",   icon: "📅", label: "Calendario & Sale",       sub: "Prenotazioni sala feste, VR e simulatori" },
     { id: "m11",    group: "CONTROLLO & GESTIONE",   icon: "🧾", label: "Preventivi Eventi",       sub: "Calcola preventivi compleanni e feste" },
-    { id: "m12",    group: "CONTROLLO & GESTIONE",   icon: "👥", label: "Clienti & Operatori",     sub: "Rubrica clienti, account operatori e registro attività" }
+    { id: "m12",    group: "CONTROLLO & GESTIONE",   icon: "👥", label: "Clienti & Operatori",     sub: "Rubrica clienti, account operatori e registro attività" },
+    { id: "m13",    group: "CONTROLLO & GESTIONE",   icon: "📈", label: "Analitiche Aziendali",     sub: "Numeri chiari per capire cosa vende e quanto rende" }
   ];
 
   function notifyAdmin(html) {
@@ -233,7 +249,12 @@
     const openOrders = state.qrOrders.filter(o => o.status !== "paid");
     const cats = ["Tutti", ...new Set(state.catalog.map(c => c.category))];
     if (!cats.includes(posCatFilter)) posCatFilter = "Tutti";
-    const filteredCatalog = state.catalog.filter(c => posCatFilter === "Tutti" || c.category === posCatFilter);
+    const searchTerm = posSearch.trim().toLowerCase();
+    const filteredCatalog = state.catalog.filter(c => {
+      const matchesCategory = posCatFilter === "Tutti" || c.category === posCatFilter;
+      const matchesSearch = !searchTerm || `${c.name} ${c.category} ${c.externalCode || c.id}`.toLowerCase().includes(searchTerm);
+      return matchesCategory && matchesSearch;
+    });
 
     const subtotal = posCart.reduce((s, i) => s + i.qty * i.price, 0);
     const discountAmt = subtotal * (posDiscountPct / 100);
@@ -276,16 +297,18 @@
               </div>
             ` : `
               <div class="space-y-3">
-                ${openOrders.map(ord => {
+                ${openOrders.map((ord, ordIndex) => {
                   const orderTotal = getOrderTotal(ord);
                   const tableGrandTotal = getTableOpenTotal(ord.tableId);
                   const tableOrderCount = openOrders.filter(o => o.tableId === ord.tableId).length;
+                  const tableOrderIndex = openOrders.filter(o => o.tableId === ord.tableId).findIndex(o => o.id === ord.id) + 1;
                   return `
                   <div class="bg-slate-950 border-2 ${ord.status === 'pending' ? 'border-amber-500/60' : 'border-slate-800'} rounded-2xl p-4">
                     <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                       <div class="flex items-center gap-2">
                         <span class="px-3 py-1 rounded-xl text-sm font-extrabold bg-indigo-600 text-white">${ord.tableName}</span>
                         <span class="text-xs text-slate-400 font-semibold">${ord.area} • Ore ${ord.timestamp}</span>
+                        <span class="text-[10px] text-cyan-300 font-bold">Comanda ${ord.id}</span>
                       </div>
                       <span class="px-2.5 py-1 rounded-full text-xs font-extrabold ${
                         ord.status === 'pending' ? 'bg-amber-500/20 text-amber-300' :
@@ -309,7 +332,7 @@
                       <div>
                         <div class="text-[11px] text-slate-400">Totale di questa comanda:</div>
                         <div class="font-extrabold text-xl text-emerald-400">€ ${orderTotal.toFixed(2)}</div>
-                        ${tableOrderCount > 1 ? `<div class="text-[11px] text-cyan-300 mt-1">Totale aperto del tavolo: <b>€ ${tableGrandTotal.toFixed(2)}</b> (${tableOrderCount} comande)</div>` : ""}
+                        ${tableOrderCount > 1 ? `<div class="text-[11px] text-cyan-300 mt-1">${tableOrderIndex} di ${tableOrderCount} comande · Totale aperto del tavolo: <b>€ ${tableGrandTotal.toFixed(2)}</b></div>` : ""}
                       </div>
 
                       <div class="flex flex-wrap items-center gap-2">
@@ -345,6 +368,7 @@
                   `).join("")}
                 </div>
               </div>
+              <input id="posSearch" type="search" value="${safeAttr(posSearch)}" onkeydown="if(event.key === 'Enter'){posSearch=this.value; renderAll();}" onblur="posSearch=this.value; renderAll();" placeholder="🔎 Cerca prodotto, categoria o codice articolo…" class="w-full mb-3 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder:text-slate-500" />
               <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 ${filteredCatalog.filter(item => item.available !== false).map(item => `
                   <button onclick="addToPosCart('${item.id}')" class="bg-slate-950 hover:bg-slate-800 active:scale-[0.98] border border-slate-800 rounded-2xl p-3 text-left transition flex flex-col justify-between">
@@ -354,7 +378,7 @@
                     </div>
                     <div class="font-extrabold text-sm text-indigo-400 mt-2">€ ${item.price.toFixed(2)}</div>
                   </button>
-                `).join("")}
+                `).join("") || `<div class="col-span-full text-center py-8 text-xs text-slate-500">Nessun prodotto trovato. Prova con un altro nome o codice.</div>`}
               </div>
             </div>
           ` : ""}
@@ -389,6 +413,7 @@
                   <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
                     <div class="min-w-0 flex-1">
                       <div class="font-bold text-white truncate">${item.name}</div>
+                      ${item.sourceOrderId ? `<div class="text-[10px] text-cyan-400">Comanda ${item.sourceOrderId}</div>` : ""}
                       <div class="text-slate-400">€ ${item.price.toFixed(2)} cad.</div>
                     </div>
                     <div class="flex items-center gap-1.5">
@@ -397,9 +422,18 @@
                       <button onclick="changePosQty(${i}, 1)" class="w-7 h-7 rounded-lg bg-indigo-600 font-bold text-sm">+</button>
                     </div>
                     <div class="font-extrabold text-white w-16 text-right">€ ${(item.qty * item.price).toFixed(2)}</div>
+                    ${posTableId && item.sourceOrderId ? `<button onclick="isolatePosItem(${i})" class="px-2 py-1 rounded-lg bg-amber-500/20 text-amber-300 font-bold" title="Sposta una unità in una nuova cassa">Isola</button>` : ""}
                   </div>
                 `).join("")}
               </div>
+
+              ${isolatedPosCart.length > 0 ? `
+                <div class="bg-amber-500/10 border-2 border-amber-500/50 rounded-2xl p-3 space-y-2">
+                  <div class="flex items-center justify-between"><div><div class="font-extrabold text-amber-300">🧾 Nuova istanza cassa</div><div class="text-[11px] text-amber-200/70">Prodotti isolati dal conto originale</div></div><span class="font-extrabold text-amber-300">€ ${isolatedPosCart.reduce((s, i) => s + i.qty * i.price, 0).toFixed(2)}</span></div>
+                  ${isolatedPosCart.map((item, i) => `<div class="flex items-center justify-between gap-2 text-xs bg-slate-950 rounded-xl p-2"><span class="font-bold text-white">${item.qty}x ${item.name}</span><button onclick="removeIsolatedPosItem(${i})" class="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 font-bold">↩ Riporta</button></div>`).join("")}
+                  <div class="grid grid-cols-2 gap-2"><button onclick="checkoutIsolated('POS Carta')" class="py-2 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-xs">💳 Incassa isolato</button><button onclick="checkoutIsolated('Contanti')" class="py-2 rounded-xl bg-indigo-600 text-white font-extrabold text-xs">💵 Incassa isolato</button></div>
+                </div>
+              ` : ""}
 
               <div class="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-800 text-xs">
                 <div>
@@ -491,9 +525,12 @@
       subtotal: totalAmount,
       discount: 0,
       total: totalAmount,
+      cost: Number(tableOrders.reduce((sum, order) => sum + order.items.reduce((s, item) => s + item.qty * itemCost(item), 0), 0).toFixed(2)),
+      margin: Number((totalAmount - tableOrders.reduce((sum, order) => sum + order.items.reduce((s, item) => s + item.qty * itemCost(item), 0), 0)).toFixed(2)),
       method,
       operator: currentOperator.fullName,
-      timestamp: new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })
+      timestamp: new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }),
+      timestampISO: new Date().toISOString()
     };
 
     // Se il tavolo era caricato nel carrello POS laterale, svuotalo
@@ -523,14 +560,13 @@
   function loadTableOrdersToPos(tableId, extra = []) {
     posTableId = tableId;
     posCart = [];
+    isolatedPosCart = [];
     posDiscountPct = 0;
     posSplitPeople = 1;
     const tableOrders = state.qrOrders.filter(o => o.tableId === tableId && o.status !== "paid");
     for (const ord of tableOrders) {
       for (const it of ord.items) {
-        const existing = posCart.find(c => c.id === it.id);
-        if (existing) existing.qty += it.qty;
-        else posCart.push({ id: it.id, name: it.name, price: it.price, qty: it.qty });
+        posCart.push({ id: it.id, name: it.name, price: it.price, cost: itemCost(it), qty: it.qty, note: it.note || "", sourceOrderId: ord.id });
       }
     }
     const tbl = state.tables.find(t => t.id === tableId);
@@ -551,7 +587,7 @@
     if (!item) return;
     const ex = posCart.find(c => c.id === item.id);
     if (ex) ex.qty += 1;
-    else posCart.push({ id: item.id, name: item.name, price: item.price, qty: 1 });
+    else posCart.push({ id: item.id, name: item.name, price: item.price, cost: itemCost(item), qty: 1, sourceOrderId: null });
     renderAll();
   }
 
@@ -561,8 +597,31 @@
     renderAll();
   }
 
+  function isolatePosItem(idx) {
+    const item = posCart[idx];
+    if (!item || !item.sourceOrderId) return notifyAdmin("⚠️ Puoi isolare solo prodotti provenienti da una comanda del tavolo.");
+    item.qty -= 1;
+    const isolated = isolatedPosCart.find(x => x.sourceOrderId === item.sourceOrderId && x.id === item.id && x.note === item.note);
+    if (isolated) isolated.qty += 1;
+    else isolatedPosCart.push({ ...item, qty: 1 });
+    if (item.qty <= 0) posCart.splice(idx, 1);
+    renderAll();
+    notifyAdmin(`🧾 ${item.name} isolato in una nuova istanza della cassa.`);
+  }
+
+  function removeIsolatedPosItem(idx) {
+    const item = isolatedPosCart[idx];
+    if (!item) return;
+    const original = posCart.find(x => x.sourceOrderId === item.sourceOrderId && x.id === item.id && x.note === item.note);
+    if (original) original.qty += item.qty;
+    else posCart.push({ ...item });
+    isolatedPosCart.splice(idx, 1);
+    renderAll();
+  }
+
   function clearPosCart() {
     posCart = [];
+    isolatedPosCart = [];
     posTableId = "";
     posDiscountPct = 0;
     posSplitPeople = 1;
@@ -592,19 +651,50 @@
       subtotal: Number(subtotal.toFixed(2)),
       discount: Number(discount.toFixed(2)),
       total,
+      cost: Number(posCart.reduce((s, i) => s + i.qty * itemCost(i), 0).toFixed(2)),
+      margin: Number((total - posCart.reduce((s, i) => s + i.qty * itemCost(i), 0)).toFixed(2)),
       method,
       operator: currentOperator.fullName,
-      timestamp: new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })
+      items: posCart.map(i => ({ id: i.id, name: i.name, qty: i.qty, price: i.price, note: i.note || "", orderId: i.sourceOrderId || null })),
+      timestamp: new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }),
+      timestampISO: new Date().toISOString()
     };
 
     const closedTable = posTableId || null;
-    clearPosCart();
+    const partial = Boolean(closedTable && tx.items.some(i => i.orderId));
+    posCart = [];
+    posDiscountPct = 0;
+    posSplitPeople = 1;
+    if (!isolatedPosCart.length) posTableId = "";
     await syncEngine.dispatchEvent("POS_CHECKOUT", {
       tx,
       tableId: closedTable,
+      partial,
+      settledItems: tx.items.filter(i => i.orderId),
       operator: `${currentOperator.fullName} [${currentOperator.role}]`
     });
     notifyAdmin(`✅ Incasso registrato: <b>€ ${total.toFixed(2)}</b> (${method})`);
+  }
+
+  async function checkoutIsolated(method) {
+    if (!isolatedPosCart.length || !posTableId) return notifyAdmin("⚠️ Nessun prodotto isolato da incassare.");
+    const subtotal = isolatedPosCart.reduce((s, i) => s + i.qty * i.price, 0);
+    const tbl = state.tables.find(t => t.id === posTableId);
+    const tx = {
+      id: "TX-" + Math.floor(1000 + Math.random() * 9000), tableId: posTableId, tableName: tbl ? tbl.name : posTableId,
+      itemsCount: isolatedPosCart.reduce((s, i) => s + i.qty, 0), subtotal: Number(subtotal.toFixed(2)), discount: 0,
+      total: Number(subtotal.toFixed(2)), method, operator: currentOperator.fullName,
+      cost: Number(isolatedPosCart.reduce((s, i) => s + i.qty * itemCost(i), 0).toFixed(2)),
+      margin: Number((Number(subtotal.toFixed(2)) - isolatedPosCart.reduce((s, i) => s + i.qty * itemCost(i), 0)).toFixed(2)),
+      items: isolatedPosCart.map(i => ({ id: i.id, name: i.name, qty: i.qty, price: i.price, note: i.note || "", orderId: i.sourceOrderId || null })),
+      timestamp: new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }),
+      timestampISO: new Date().toISOString()
+    };
+    isolatedPosCart = [];
+    await syncEngine.dispatchEvent("POS_CHECKOUT", { tx, tableId: posTableId, partial: true, settledItems: tx.items.filter(i => i.orderId), operator: `${currentOperator.fullName} [${currentOperator.role}]` });
+    if (!posCart.length) posTableId = "";
+    renderAll();
+    notifyAdmin(`✅ Conto isolato incassato: <b>€ ${tx.total.toFixed(2)}</b> (${method})`);
   }
 
   // =========================================================================
@@ -672,6 +762,16 @@
             <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between">
               <span class="text-xs text-slate-400 font-semibold">Conto Attuale Tavolo:</span>
               <span class="text-xl font-extrabold text-emerald-400">€ ${openTotal.toFixed(2)}</span>
+            </div>
+
+            <div class="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-3">
+              <div class="flex items-center justify-between"><h4 class="font-extrabold text-sm text-white">🍽️ Cosa è stato ordinato</h4><span class="text-[11px] text-cyan-300 font-bold">${tableOrders.length} comande</span></div>
+              ${tableOrders.length === 0 ? `<div class="text-xs text-slate-500 text-center py-3">Nessun ordine aperto per questo tavolo.</div>` : tableOrders.map(order => {
+                const orderTotal = order.items.reduce((sum, item) => sum + (Number(item.qty) || 0) * (Number(item.price) || 0), 0);
+                const orderStatus = order.status === 'pending' ? 'Da preparare' : order.status === 'accepted' ? 'In preparazione' : 'Servito';
+                const orderClass = order.status === 'pending' ? 'text-amber-300 bg-amber-500/15' : order.status === 'accepted' ? 'text-blue-300 bg-blue-500/15' : 'text-emerald-300 bg-emerald-500/15';
+                return `<div class="border border-slate-800 rounded-xl p-3 space-y-2"><div class="flex items-center justify-between gap-2"><div><div class="font-bold text-xs text-white">${order.id}</div><div class="text-[10px] text-slate-500">Ricevuta alle ${order.timestamp || '--:--'}</div></div><span class="px-2 py-1 rounded-full text-[10px] font-bold ${orderClass}">${orderStatus}</span></div><div class="space-y-1">${order.items.map(item => `<div class="flex items-start justify-between gap-2 text-xs"><span class="text-slate-200"><b>${item.qty}x</b> ${item.name}${item.note ? ` <span class="text-amber-300">(${item.note})</span>` : ''}</span><span class="text-slate-400 whitespace-nowrap">€ ${(item.qty * item.price).toFixed(2)}</span></div>`).join('')}</div><div class="flex justify-between border-t border-slate-800 pt-2 text-xs font-extrabold"><span class="text-slate-400">Totale comanda</span><span class="text-emerald-400">€ ${orderTotal.toFixed(2)}</span></div></div>`;
+              }).join('')}
             </div>
 
             ${openTotal > 0 && canCashout() ? `
@@ -958,8 +1058,27 @@
   // =========================================================================
   // 6. MODULO 06: RIEPILOGO INCASSI (DASHBOARD CON TOTALE REALE AGGIORNATO)
   // =========================================================================
+  function renderM06Lite() {
+    const transactions = state.transactions || [];
+    const revenue = transactions.reduce((sum, tx) => sum + Number(tx.total || 0), 0);
+    const cardTotal = transactions.filter(tx => tx.method === "POS Carta").reduce((sum, tx) => sum + Number(tx.total || 0), 0);
+    const cashTotal = transactions.filter(tx => tx.method === "Contanti").reduce((sum, tx) => sum + Number(tx.total || 0), 0);
+    const openOrders = state.qrOrders.filter(order => order.status !== "paid");
+    const openValue = openOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+    const average = transactions.length ? revenue / transactions.length : 0;
+    return '<div class="space-y-5"><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><h2 class="text-lg font-extrabold text-white">📊 Riepilogo operativo</h2><p class="text-xs text-slate-400 mt-1">Vista essenziale per controllare gli incassi senza dati amministrativi sensibili.</p></div><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">' +
+      '<div class="bg-slate-900 border border-emerald-500/30 rounded-2xl p-4"><div class="text-[11px] uppercase tracking-wider text-emerald-300 font-bold">Incassato oggi</div><div class="text-3xl font-black text-emerald-400 mt-1">' + analyticsMoney(revenue) + '</div><div class="text-[11px] text-slate-500 mt-1">Operazioni chiuse: ' + transactions.length + '</div></div>' +
+      '<div class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-4"><div class="text-[11px] uppercase tracking-wider text-indigo-300 font-bold">Ticket medio</div><div class="text-3xl font-black text-indigo-300 mt-1">' + analyticsMoney(average) + '</div><div class="text-[11px] text-slate-500 mt-1">Media per chiusura</div></div>' +
+      '<div class="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div class="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Carta / Contanti</div><div class="text-lg font-black text-white mt-2">' + analyticsMoney(cardTotal) + ' / ' + analyticsMoney(cashTotal) + '</div><div class="text-[11px] text-slate-500 mt-1">Totali da verificare a fine turno</div></div>' +
+      '<div class="bg-slate-900 border border-amber-500/30 rounded-2xl p-4"><div class="text-[11px] uppercase tracking-wider text-amber-300 font-bold">Ordini da incassare</div><div class="text-3xl font-black text-amber-300 mt-1">' + openOrders.length + '</div><div class="text-[11px] text-slate-500 mt-1">Valore aperto: ' + analyticsMoney(openValue) + '</div></div></div>' +
+      '<div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><div class="flex items-center justify-between mb-4"><h3 class="font-extrabold text-white">🧾 Ultimi incassi</h3><button onclick="switchModule(&quot;m07&quot;)" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-3 py-2 rounded-xl">Vai alla cassa</button></div><div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="text-slate-400 border-b border-slate-800"><tr><th class="pb-2">Ora</th><th class="pb-2">Tavolo</th><th class="pb-2">Metodo</th><th class="pb-2 text-right">Importo</th></tr></thead><tbody class="divide-y divide-slate-800/70">' + transactions.slice(0, 8).map(tx => '<tr><td class="py-2.5 text-slate-400">' + safeAttr(tx.timestamp || "—") + '</td><td class="py-2.5 font-bold text-white">' + safeAttr(tx.tableName || "Banco") + '</td><td class="py-2.5 text-slate-300">' + safeAttr(tx.method || "—") + '</td><td class="py-2.5 text-right font-extrabold text-emerald-400">' + analyticsMoney(tx.total) + '</td></tr>').join("") + (transactions.length ? "" : '<tr><td colspan="4" class="py-8 text-center text-slate-500">Nessun incasso registrato.</td></tr>') + '</tbody></table></div></div></div>';
+  }
+
   function renderM06() {
+    if (currentOperator?.role === "Cassiere") return renderM06Lite();
     const closedRev = state.transactions.reduce((s, t) => s + t.total, 0);
+    const closedCosts = state.transactions.reduce((s, t) => s + (Number(t.cost) || 0), 0);
+    const closedMargin = state.transactions.reduce((s, t) => s + (Number.isFinite(Number(t.margin)) ? Number(t.margin) : Number(t.total || 0) - (Number(t.cost) || 0)), 0);
     const openTablesRev = state.tables.reduce((s, t) => {
       const tOrders = state.qrOrders.filter(o => o.tableId === t.id && o.status !== "paid").reduce((x, o) => x + o.total, 0);
       return s + (tOrders > 0 ? tOrders : t.total);
@@ -975,7 +1094,7 @@
         <div class="print-card bg-slate-900 border-2 border-emerald-500/40 rounded-2xl p-4">
           <div class="text-xs text-emerald-300 font-bold uppercase tracking-wider">💰 Incassato in Cassa (Chiuso)</div>
           <div class="text-3xl font-extrabold text-emerald-400 mt-1">€ ${closedRev.toFixed(2)}</div>
-          <div class="text-[11px] text-slate-400 mt-1">Carta: € ${cartaTot.toFixed(2)} • Contanti: € ${contantiTot.toFixed(2)}</div>
+          <div class="text-[11px] text-slate-400 mt-1">Carta: € ${cartaTot.toFixed(2)} • Contanti: € ${contantiTot.toFixed(2)}</div><div class="text-[11px] text-slate-500 mt-1">Costi: € ${closedCosts.toFixed(2)} • Margine: € ${closedMargin.toFixed(2)}</div>
         </div>
 
         <div class="print-card bg-slate-900 border border-slate-800 rounded-2xl p-4">
@@ -1001,7 +1120,7 @@
         <div class="lg:col-span-7 print-card bg-slate-900 border border-slate-800 rounded-2xl p-5">
           <div class="flex items-center justify-between mb-4">
             <h2 class="font-extrabold text-base text-white">🧾 Storico Incassi Chiusi Oggi</h2>
-            <button onclick="window.print()" class="no-print bg-slate-800 hover:bg-slate-700 text-xs font-bold px-3.5 py-2 rounded-xl border border-slate-700">🖨️ Stampa Riepilogo</button>
+            <div class="flex flex-wrap gap-2"><button onclick="window.print()" class="no-print bg-slate-800 hover:bg-slate-700 text-xs font-bold px-3.5 py-2 rounded-xl border border-slate-700">🖨️ Stampa Riepilogo</button>${currentOperator?.role === "Admin" ? `<button onclick="closeBusinessDay()" class="no-print bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold px-3.5 py-2 rounded-xl">🔒 Chiudi giornata</button>` : ""}</div>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs">
@@ -1011,6 +1130,8 @@
                   <th class="pb-2.5">Tavolo</th>
                   <th class="pb-2.5">Metodo</th>
                   <th class="pb-2.5">Operatore</th>
+                  <th class="pb-2.5 text-right">Costo</th>
+                  <th class="pb-2.5 text-right">Margine</th>
                   <th class="pb-2.5 text-right">Importo</th>
                 </tr>
               </thead>
@@ -1021,6 +1142,8 @@
                     <td class="py-2.5 font-bold text-white">${tx.tableName}</td>
                     <td class="py-2.5"><span class="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-semibold">${tx.method}</span></td>
                     <td class="py-2.5 text-slate-400">${tx.operator || "—"}</td>
+                    <td class="py-2.5 text-right text-amber-300">€ ${(Number(tx.cost) || 0).toFixed(2)}</td>
+                    <td class="py-2.5 text-right text-cyan-300">€ ${(Number.isFinite(Number(tx.margin)) ? Number(tx.margin) : Number(tx.total || 0) - (Number(tx.cost) || 0)).toFixed(2)}</td>
                     <td class="py-2.5 text-right font-extrabold text-emerald-400">€ ${tx.total.toFixed(2)}</td>
                   </tr>
                 `).join("")}
@@ -1049,6 +1172,62 @@
     a.download = `infinity_backup_${new Date().toISOString().slice(0,10)}.json`;
     a.click();
   }
+
+  async function closeBusinessDay() {
+    if (!confirm("Chiudere la giornata? Il report PDF verrà archiviato e gli incassi della dashboard verranno azzerati.")) return;
+    const response = await fetch("/api/close-day", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const data = await response.json();
+    if (!response.ok) return notifyAdmin(`⚠️ ${data.error || "Impossibile chiudere la giornata"}. Incassa prima tutti i conti aperti.`);
+    syncEngine.state = data.snapshot;
+    syncEngine.saveLocalState(true);
+    state = syncEngine.state;
+    renderAll();
+    notifyAdmin(`✅ Giornata ${data.dayNumber} chiusa. Report archiviato in scontrini/${data.dayNumber}/.`);
+  }
+  async function checkAutomaticDayClose() {
+    if (!currentOperator || currentOperator.role !== "Admin" || !syncEngine || !syncEngine.serverMode || autoCloseInProgress) return;
+    const today = pcDateKey();
+    const lastSeen = localStorage.getItem("infinity_last_pc_day");
+    if (!lastSeen) {
+      localStorage.setItem("infinity_last_pc_day", today);
+      return;
+    }
+    if (lastSeen === today) return;
+    const lockKey = "infinity_auto_close_lock";
+    const oldLock = Number(localStorage.getItem(lockKey) || 0);
+    if (oldLock && Date.now() - oldLock < 120000) return;
+    localStorage.setItem(lockKey, String(Date.now()));
+    autoCloseInProgress = true;
+    try {
+      const response = await fetch("/api/close-day", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await response.json();
+      if (!response.ok) {
+        const noticeKey = "infinity_auto_close_notice";
+        if (localStorage.getItem(noticeKey) !== today) {
+          localStorage.setItem(noticeKey, today);
+          notifyAdmin("⚠️ Nuovo giorno rilevato, ma la chiusura automatica è sospesa: " + (data.error || "ci sono operazioni ancora aperte") + ". Chiudi prima i conti pendenti.");
+        }
+        return;
+      }
+      syncEngine.state = data.snapshot;
+      syncEngine.saveLocalState(true);
+      state = syncEngine.state;
+      localStorage.setItem("infinity_last_pc_day", today);
+      localStorage.removeItem("infinity_auto_close_notice");
+      renderAll();
+      notifyAdmin("✅ Mezzanotte rilevata dal PC: giornata " + data.dayNumber + " chiusa e report archiviato.");
+    } catch (_) {
+      const noticeKey = "infinity_auto_close_notice";
+      if (localStorage.getItem(noticeKey) !== today) {
+        localStorage.setItem(noticeKey, today);
+        notifyAdmin("⚠️ Cambio data rilevato, ma il server non è raggiungibile per chiudere automaticamente la giornata.");
+      }
+    } finally {
+      autoCloseInProgress = false;
+      localStorage.removeItem(lockKey);
+    }
+  }
+
   function exportTransactionsCsv() {
     const esc = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
     const rows = [['ID','Ora','Tavolo','Metodo','Operatore','Totale'], ...(state.transactions || []).map(tx => [tx.id, tx.timestamp, tx.tableName, tx.method, tx.operator, Number(tx.total || 0).toFixed(2)])];
@@ -1067,7 +1246,457 @@
   }
 
   // =========================================================================
-  // 7. MODULO 09: MAGAZZINO & COSTI
+  // 7. MODULO 13: ANALITICHE AZIENDALI
+  // =========================================================================
+  function analyticsDateOf(tx) {
+    const raw = tx && (tx.timestampISO || tx.createdAtISO || tx.dateTime);
+    if (raw) {
+      const parsed = new Date(raw);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    const d = new Date();
+    const match = String((tx && tx.timestamp) || "").match(/(\d{1,2})[:.](\d{2})/);
+    d.setHours(match ? Number(match[1]) : 0, match ? Number(match[2]) : 0, 0, 0);
+    return d;
+  }
+
+  function analyticsDateInputValue(date) {
+    const d = new Date(date);
+    const pad = n => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function analyticsInitRange() {
+    if (analyticsStart && analyticsEnd) return;
+    const now = new Date();
+    const start = new Date(now); start.setHours(0, 0, 0, 0);
+    const end = new Date(now); end.setHours(23, 59, 59, 999);
+    analyticsStart = analyticsDateInputValue(start);
+    analyticsEnd = analyticsDateInputValue(end);
+  }
+
+  function analyticsRows() {
+    return analyticsDemoMode ? analyticsDemoTransactions : (state.transactions || []);
+  }
+
+  function analyticsUseMainData() {
+    analyticsDemoMode = false;
+    analyticsDemoTransactions = [];
+    analyticsStart = "";
+    analyticsEnd = "";
+    renderAll();
+    notifyAdmin("↩️ Analitiche aziendali ripristinate. Nessun dato reale è stato modificato.");
+  }
+
+  function analyticsLoadDemoData() {
+    const now = new Date();
+    const methods = ["POS Carta", "Contanti", "POS Carta", "Contanti"];
+    const products = [
+      ["Uramaki Dragon Roll (8 pz)", 13.5, 3.9],
+      ["Infinity Smash Burger", 14, 4.1],
+      ["Cyber Spritz Yuzu", 7.5, 1.65],
+      ["Sessione Arena VR (30 min)", 18, 2.45],
+      ["Gran Premio Simulatore F1 (20 min)", 22, 3.1]
+    ];
+    const demo = [];
+    for (let day = 29; day >= 0; day--) {
+      const count = 2 + ((day * 7) % 5);
+      for (let n = 0; n < count; n++) {
+        const d = new Date(now);
+        d.setDate(d.getDate() - day);
+        d.setHours(11 + ((n * 3 + day) % 11), (n * 17 + day) % 60, 0, 0);
+        const product = products[(day + n) % products.length];
+        const qty = 1 + ((day + n) % 3);
+        const total = Number((product[1] * qty + ((n + day) % 3) * 2.5).toFixed(2));
+        const cost = Number((product[2] * qty).toFixed(2));
+        demo.push({
+          id: "DEMO-" + day + "-" + n,
+          tableName: n % 3 === 0 ? "Banco Rapido" : "Tavolo " + String((n % 6) + 1).padStart(2, "0"),
+          method: methods[(n + day) % methods.length],
+          total,
+          cost,
+          margin: Number((total - cost).toFixed(2)),
+          items: [{ id: "DEMO-P" + ((day + n) % products.length), name: product[0], qty, price: product[1] }],
+          timestampISO: d.toISOString(),
+          timestamp: d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }),
+          operator: "Dati demo"
+        });
+      }
+    }
+    analyticsDemoTransactions = demo;
+    analyticsDemoMode = true;
+    const demoStart = new Date(now); demoStart.setDate(demoStart.getDate() - 29); demoStart.setHours(0, 0, 0, 0);
+    const demoEnd = new Date(now); demoEnd.setHours(23, 59, 59, 999);
+    analyticsStart = analyticsDateInputValue(demoStart);
+    analyticsEnd = analyticsDateInputValue(demoEnd);
+    renderAll();
+    notifyAdmin("✨ Dati demo caricati solo nell’area analitiche. Gli incassi reali sono intatti.");
+  }
+
+  function parseAnalyticsCsvLine(line) {
+    const result = [];
+    let value = "", quoted = false;
+    for (let i = 0; i < line.length; i++) {
+      const char = line[i];
+      if (char === '"' && line[i + 1] === '"' && quoted) { value += '"'; i++; }
+      else if (char === '"') quoted = !quoted;
+      else if ((char === ";" || char === ",") && !quoted) { result.push(value.trim()); value = ""; }
+      else value += char;
+    }
+    result.push(value.trim());
+    return result;
+  }
+
+  async function handleAnalyticsImport(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      if (lines.length < 2) throw new Error("Il file non contiene righe dati.");
+      const headers = parseAnalyticsCsvLine(lines[0]).map(x => x.toLowerCase().replace(/[\s_-]+/g, ""));
+      const indexOf = names => names.map(name => headers.indexOf(name)).find(index => index >= 0);
+      const dateIndex = indexOf(["data", "date", "datetime", "timestamp"]);
+      const totalIndex = indexOf(["totale", "total", "importo", "incasso", "revenue"]);
+      const costIndex = indexOf(["costo", "cost", "spese", "expense"]);
+      const methodIndex = indexOf(["metodo", "method", "pagamento", "payment"]);
+      const tableIndex = indexOf(["tavolo", "table", "cliente", "client"]);
+      if (totalIndex === undefined) throw new Error("Manca la colonna totale/importo.");
+      const rows = lines.slice(1).map((line, rowIndex) => {
+        const fields = parseAnalyticsCsvLine(line);
+        const rawDate = dateIndex === undefined ? new Date() : fields[dateIndex];
+        let parsedDate = new Date(rawDate);
+        const italian = String(rawDate || "").match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+        if (italian) parsedDate = new Date(Number(italian[3]), Number(italian[2]) - 1, Number(italian[1]), Number(italian[4] || 0), Number(italian[5] || 0));
+        const total = Number(String(fields[totalIndex] || "").replace(/[€\s]/g, "").replace(",", "."));
+        const cost = costIndex === undefined ? 0 : Number(String(fields[costIndex] || "0").replace(/[€\s]/g, "").replace(",", "."));
+        if (!Number.isFinite(total) || !Number.isFinite(parsedDate.getTime())) return null;
+        return { id: "IMPORT-" + Date.now() + "-" + rowIndex, tableName: fields[tableIndex] || "Importato", method: fields[methodIndex] || "Altro", total, cost: Math.max(0, cost), margin: total - Math.max(0, cost), timestampISO: parsedDate.toISOString(), timestamp: parsedDate.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }), operator: "Importato CSV" };
+      }).filter(Boolean);
+      if (!rows.length) throw new Error("Nessuna riga valida trovata.");
+      analyticsDemoTransactions = rows;
+      analyticsDemoMode = true;
+      const importedDates = rows.map(analyticsDateOf);
+      const importedStart = new Date(Math.min(...importedDates.map(d => d.getTime()))); importedStart.setHours(0, 0, 0, 0);
+      const importedEnd = new Date(Math.max(...importedDates.map(d => d.getTime()))); importedEnd.setHours(23, 59, 59, 999);
+      analyticsStart = analyticsDateInputValue(importedStart);
+      analyticsEnd = analyticsDateInputValue(importedEnd);
+      renderAll();
+      notifyAdmin("✅ Importate " + rows.length + " righe in modalità analitica isolata. I dati reali non sono stati modificati.");
+    } catch (error) {
+      notifyAdmin("⚠️ Importazione non riuscita: " + error.message);
+    } finally {
+      event.target.value = "";
+    }
+  }
+
+  function analyticsSetPreset(preset) {
+    const now = new Date();
+    let start = new Date(now);
+    let end = new Date(now);
+    if (preset === "today") {
+      start.setHours(0, 0, 0, 0); end.setHours(23, 59, 59, 999);
+    } else if (preset === "yesterday") {
+      start.setDate(start.getDate() - 1); start.setHours(0, 0, 0, 0);
+      end = new Date(start); end.setHours(23, 59, 59, 999);
+    } else if (preset === "7") {
+      start.setDate(start.getDate() - 6); start.setHours(0, 0, 0, 0); end.setHours(23, 59, 59, 999);
+    } else if (preset === "30") {
+      start.setDate(start.getDate() - 29); start.setHours(0, 0, 0, 0); end.setHours(23, 59, 59, 999);
+    } else if (preset === "month") {
+      start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+      end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    } else if (preset === "quarter") {
+      const quarterStart = Math.floor(now.getMonth() / 3) * 3;
+      start = new Date(now.getFullYear(), quarterStart, 1, 0, 0, 0, 0);
+      end = new Date(now.getFullYear(), quarterStart + 3, 0, 23, 59, 59, 999);
+    } else if (preset === "year") {
+      start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+      end = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+    } else if (preset === "all") {
+      const dates = analyticsRows().map(analyticsDateOf);
+      start = dates.length ? new Date(Math.min(...dates.map(d => d.getTime()))) : new Date(now);
+      end = new Date(now); start.setHours(0, 0, 0, 0); end.setHours(23, 59, 59, 999);
+    }
+    analyticsStart = analyticsDateInputValue(start);
+    analyticsEnd = analyticsDateInputValue(end);
+    renderAll();
+  }
+
+  function applyAnalyticsRange() {
+    const start = document.getElementById("analyticsStart");
+    const end = document.getElementById("analyticsEnd");
+    if (!start || !end || !start.value || !end.value) return notifyAdmin("⚠️ Inserisci sia l'inizio sia la fine del periodo.");
+    if (new Date(start.value) > new Date(end.value)) return notifyAdmin("⚠️ La data di inizio non può essere successiva alla data di fine.");
+    analyticsStart = start.value; analyticsEnd = end.value; renderAll();
+  }
+
+  function analyticsBarRows(entries, formatter, color) {
+    if (!entries.length) return '<div class="text-xs text-slate-500 py-5 text-center">Nessun dato nel periodo selezionato.</div>';
+    const max = Math.max(1, ...entries.map(x => Number(x[1]) || 0));
+    return entries.map(x => '<div class="space-y-1"><div class="flex justify-between gap-3 text-xs"><span class="truncate text-slate-200">' + safeAttr(x[0]) + '</span><b class="text-slate-300 whitespace-nowrap">' + formatter(Number(x[1]) || 0) + '</b></div><div class="h-2.5 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full ' + color + '" style="width:' + Math.max(2, ((Number(x[1]) || 0) / max) * 100) + '%"></div></div></div>').join("");
+  }
+
+  function analyticsMoney(value) {
+    return "€ " + Number(value || 0).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function exportAnalyticsCsv() {
+    analyticsInitRange();
+    const start = new Date(analyticsStart), end = new Date(analyticsEnd);
+    const rows = [["ID", "Data", "Tavolo", "Metodo", "Operatore", "Totale", "Costo", "Margine"]];
+    analyticsRows().filter(tx => {
+      const d = analyticsDateOf(tx); return d >= start && d <= end;
+    }).forEach(tx => rows.push([tx.id, analyticsDateOf(tx).toLocaleString("it-IT"), tx.tableName, tx.method, tx.operator, Number(tx.total || 0).toFixed(2), Number(tx.cost || 0).toFixed(2), Number(tx.margin ?? (tx.total - tx.cost) ?? 0).toFixed(2)]));
+    const esc = value => '"' + String(value ?? "").replace(/"/g, '""') + '"';
+    const blob = new Blob([rows.map(row => row.map(esc).join(";")).join("\\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "infinity_analitiche_" + new Date().toISOString().slice(0, 10) + ".csv"; a.click();
+  }
+
+  function renderM13Legacy() {
+    analyticsInitRange();
+    const start = new Date(analyticsStart), end = new Date(analyticsEnd);
+    const transactions = (state.transactions || []).filter(tx => { const d = analyticsDateOf(tx); return d >= start && d <= end; });
+    const duration = Math.max(1, end.getTime() - start.getTime());
+    const prevStart = new Date(start.getTime() - duration - 1);
+    const prevEnd = new Date(start.getTime() - 1);
+    const previous = (state.transactions || []).filter(tx => { const d = analyticsDateOf(tx); return d >= prevStart && d <= prevEnd; });
+    const revenue = transactions.reduce((s, tx) => s + Number(tx.total || 0), 0);
+    const cost = transactions.reduce((s, tx) => s + Number(tx.cost || 0), 0);
+    const margin = transactions.reduce((s, tx) => s + Number(tx.margin ?? (Number(tx.total || 0) - Number(tx.cost || 0))), 0);
+    const prevRevenue = previous.reduce((s, tx) => s + Number(tx.total || 0), 0);
+    const change = prevRevenue ? ((revenue - prevRevenue) / prevRevenue) * 100 : null;
+    const avgTicket = transactions.length ? revenue / transactions.length : 0;
+    const paymentMap = {};
+    const dayMap = {};
+    const productMap = {};
+    const categoryMap = {};
+    transactions.forEach(tx => {
+      const d = analyticsDateOf(tx);
+      const day = d.toISOString().slice(0, 10);
+      dayMap[day] = (dayMap[day] || 0) + Number(tx.total || 0);
+      paymentMap[tx.method || "Altro"] = (paymentMap[tx.method || "Altro"] || 0) + Number(tx.total || 0);
+      (tx.items || []).forEach(item => {
+        const qty = Number(item.qty || 0), amount = qty * Number(item.price || 0);
+        productMap[item.name || item.id || "Prodotto"] = (productMap[item.name || item.id || "Prodotto"] || 0) + qty;
+        const catalogItem = state.catalog.find(c => c.id === item.id || c.name === item.name);
+        const category = catalogItem ? catalogItem.category : "Altro";
+        categoryMap[category] = (categoryMap[category] || 0) + amount;
+      });
+    });
+    const dayEntries = Object.entries(dayMap).sort((a, b) => a[0].localeCompare(b[0])).map(x => [new Date(x[0] + "T12:00:00").toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" }), x[1]]);
+    const productEntries = Object.entries(productMap).sort((a, b) => b[1] - a[1]).slice(0, 7);
+    const categoryEntries = Object.entries(categoryMap).sort((a, b) => b[1] - a[1]).slice(0, 7);
+    const paymentEntries = Object.entries(paymentMap).sort((a, b) => b[1] - a[1]);
+    const lowStock = (state.inventory || []).filter(i => Number(i.stock || 0) < Number(i.minStock || 0));
+    const unavailable = (state.catalog || []).filter(i => i.available === false);
+    const trend = change === null ? "Nessun confronto disponibile" : (change >= 0 ? "▲ " : "▼ ") + Math.abs(change).toFixed(1) + "% rispetto al periodo precedente";
+    const trendColor = change === null ? "text-slate-400" : (change >= 0 ? "text-emerald-400" : "text-rose-400");
+    const rangeLabel = new Date(analyticsStart).toLocaleString("it-IT") + " → " + new Date(analyticsEnd).toLocaleString("it-IT");
+    const card = (title, value, note, color) => '<div class="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div class="text-[11px] uppercase tracking-wider text-slate-400 font-bold">' + title + '</div><div class="text-2xl font-extrabold ' + color + ' mt-1">' + value + '</div><div class="text-[11px] text-slate-500 mt-1">' + note + '</div></div>';
+    return '<div class="space-y-6">' +
+      '<div class="bg-gradient-to-br from-indigo-950/70 to-slate-900 border border-indigo-500/30 rounded-2xl p-5"><div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="text-lg font-extrabold text-white">📈 Cruscotto decisionale</h2><p class="text-xs text-slate-400 mt-1">Leggi vendite, margini e segnali importanti in pochi secondi.</p></div><button onclick="exportAnalyticsCsv()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-2 rounded-xl">⬇️ Esporta periodo CSV</button></div><div class="mt-4 grid grid-cols-1 md:grid-cols-4 gap-3"><label class="text-xs font-bold text-slate-300">Da<input id="analyticsStart" type="datetime-local" value="' + safeAttr(analyticsStart) + '" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"></label><label class="text-xs font-bold text-slate-300">A<input id="analyticsEnd" type="datetime-local" value="' + safeAttr(analyticsEnd) + '" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"></label><div class="md:col-span-2 flex flex-wrap items-end gap-2"><button onclick="applyAnalyticsRange()" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded-xl text-xs font-extrabold">Applica periodo</button><button onclick="analyticsSetPreset(&quot;today&quot;)" class="bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl text-xs font-bold">Oggi</button><button onclick="analyticsSetPreset(&quot;7&quot;)" class="bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl text-xs font-bold">7 giorni</button><button onclick="analyticsSetPreset(&quot;30&quot;)" class="bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl text-xs font-bold">30 giorni</button><button onclick="analyticsSetPreset(&quot;month&quot;)" class="bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl text-xs font-bold">Mese</button><button onclick="analyticsSetPreset(&quot;all&quot;)" class="bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl text-xs font-bold">Tutto</button></div></div><div class="text-[11px] text-indigo-200/80 mt-3">Periodo analizzato: ' + safeAttr(rangeLabel) + '</div></div>' +
+      '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">' +
+        card("Incasso netto registrato", analyticsMoney(revenue), transactions.length + " operazioni chiuse", "text-emerald-400") +
+        card("Margine stimato", analyticsMoney(margin), "Incasso meno costi registrati", "text-cyan-400") +
+        card("Ticket medio", analyticsMoney(avgTicket), "Media per operazione", "text-indigo-300") +
+        card("Operazioni", String(transactions.length), "Periodo selezionato", "text-white") +
+        card("Confronto", change === null ? "—" : (change >= 0 ? "+" : "") + change.toFixed(1) + "%", trend, trendColor) +
+      '</div>' +
+      '<div class="grid grid-cols-1 lg:grid-cols-2 gap-6"><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><div class="flex justify-between items-center mb-4"><h3 class="font-extrabold text-white">📅 Incassi per giornata</h3><span class="text-[11px] text-slate-500">Totale pagato</span></div><div class="space-y-3">' + analyticsBarRows(dayEntries, analyticsMoney, "bg-indigo-500") + '</div></div><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-extrabold text-white mb-4">💳 Metodi di pagamento</h3><div class="space-y-3">' + analyticsBarRows(paymentEntries, analyticsMoney, "bg-emerald-500") + '</div></div></div>' +
+      '<div class="grid grid-cols-1 lg:grid-cols-2 gap-6"><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-extrabold text-white mb-1">🏆 Prodotti più venduti</h3><p class="text-[11px] text-slate-500 mb-4">Disponibile per i nuovi incassi con dettaglio articoli.</p><div class="space-y-3">' + analyticsBarRows(productEntries, x => x.toFixed(0) + " pezzi", "bg-fuchsia-500") + '</div></div><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-extrabold text-white mb-1">🧩 Ricavi per categoria</h3><p class="text-[11px] text-slate-500 mb-4">Calcolati dagli articoli presenti nello scontrino.</p><div class="space-y-3">' + analyticsBarRows(categoryEntries, analyticsMoney, "bg-amber-500") + '</div></div></div>' +
+      '<div class="grid grid-cols-1 lg:grid-cols-2 gap-6"><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-extrabold text-white mb-3">🚦 Segnali da controllare</h3><div class="space-y-2 text-xs">' + (lowStock.length ? '<div class="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-amber-200">⚠️ ' + lowStock.length + ' ingredienti sotto la scorta minima: <b>' + lowStock.slice(0, 3).map(i => safeAttr(i.name)).join(", ") + '</b>.</div>' : '<div class="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3 text-emerald-200">✅ Nessun ingrediente sotto la scorta minima.</div>') + (unavailable.length ? '<div class="rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 text-rose-200">⛔ ' + unavailable.length + ' prodotti non disponibili nel menù.</div>' : '<div class="rounded-xl bg-slate-800 p-3 text-slate-300">✅ Tutti i prodotti del menù risultano disponibili.</div>') + '</div></div><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-extrabold text-white mb-3">💡 Lettura rapida</h3><div class="space-y-2 text-xs text-slate-300"><div>• Il periodo selezionato contiene <b class="text-white">' + transactions.length + '</b> incassi.</div><div>• Il valore medio di ogni operazione è <b class="text-emerald-300">' + analyticsMoney(avgTicket) + '</b>.</div><div>• Il margine stimato è <b class="text-cyan-300">' + analyticsMoney(margin) + '</b>.</div><div>• I dati articolo vengono mostrati quando lo scontrino contiene le righe prodotto.</div></div></div></div>' +
+    '</div>';
+  }
+
+  // Versione avanzata: grafici SVG nativi, senza librerie esterne o dati inviati online.
+  function analyticsBucketDate(date, granularity) {
+    const d = new Date(date);
+    if (granularity === "hour") return new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), 0, 0, 0);
+    if (granularity === "week") {
+      const mondayOffset = (d.getDay() + 6) % 7;
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate() - mondayOffset, 0, 0, 0, 0);
+    }
+    if (granularity === "month") return new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+  }
+
+  function analyticsBucketLabel(date, granularity) {
+    const d = new Date(date);
+    if (granularity === "hour") return String(d.getHours()).padStart(2, "0") + ":00";
+    if (granularity === "month") return d.toLocaleDateString("it-IT", { month: "short", year: "2-digit" });
+    return d.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" });
+  }
+
+  function analyticsBuckets(start, end, rows, granularity) {
+    const values = {};
+    rows.forEach(tx => {
+      const d = analyticsBucketDate(analyticsDateOf(tx), granularity);
+      const key = d.getTime();
+      values[key] = (values[key] || 0) + Number(tx.total || 0);
+    });
+    const step = granularity === "hour" ? 60 * 60 * 1000 : granularity === "month" ? 32 * 24 * 60 * 60 * 1000 : granularity === "week" ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+    const result = [];
+    let cursor = analyticsBucketDate(start, granularity);
+    const limit = analyticsBucketDate(end, granularity).getTime();
+    let guard = 0;
+    while (cursor.getTime() <= limit && guard++ < 500) {
+      result.push({ label: analyticsBucketLabel(cursor, granularity), value: Number((values[cursor.getTime()] || 0).toFixed(2)), date: new Date(cursor) });
+      cursor = new Date(cursor.getTime() + step);
+      if (granularity === "month") cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+    }
+    return result;
+  }
+
+  function analyticsEconomicBuckets(start, end, rows, granularity) {
+    const values = {};
+    rows.forEach(tx => {
+      const d = analyticsBucketDate(analyticsDateOf(tx), granularity);
+      const key = d.getTime();
+      if (!values[key]) values[key] = { revenue: 0, cost: 0 };
+      values[key].revenue += Number(tx.total || 0);
+      values[key].cost += Number(tx.cost || 0);
+    });
+    return analyticsBuckets(start, end, rows, granularity).map(bucket => {
+      const raw = values[bucket.date.getTime()] || { revenue: 0, cost: 0 };
+      return { label: bucket.label, revenue: Number(raw.revenue.toFixed(2)), cost: Number(raw.cost.toFixed(2)) };
+    });
+  }
+
+  function analyticsSvgLine(points, comparePoints) {
+    if (!points.length) return '<div class="h-[300px] flex items-center justify-center text-xs text-slate-500">Nessun incasso nel periodo selezionato.</div>';
+    const W = 820, H = 300, left = 54, right = 18, top = 24, bottom = 48;
+    const chartW = W - left - right, chartH = H - top - bottom;
+    const allValues = points.concat(comparePoints || []).map(x => Number(x.value) || 0);
+    const max = Math.max(1, ...allValues);
+    const x = i => left + (points.length <= 1 ? chartW / 2 : (i / (points.length - 1)) * chartW);
+    const y = value => top + chartH - ((Number(value) || 0) / max) * chartH;
+    const path = arr => arr.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p.value).toFixed(1)).join(" ");
+    const grid = [0, 1, 2, 3, 4].map(i => {
+      const yy = top + (chartH / 4) * i;
+      return '<line x1="' + left + '" x2="' + (W - right) + '" y1="' + yy + '" y2="' + yy + '" stroke="#23314d" stroke-width="1"/><text x="8" y="' + (yy + 4) + '" fill="#71809d" font-size="11">' + analyticsMoney(max - (max / 4) * i).replace("€ ", "") + '</text>';
+    }).join("");
+    const labels = points.map((p, i) => (i % Math.max(1, Math.ceil(points.length / 8)) === 0 || i === points.length - 1) ? '<text x="' + x(i) + '" y="' + (H - 20) + '" text-anchor="middle" fill="#8492ad" font-size="11">' + safeAttr(p.label) + '</text>' : "").join("");
+    const dots = points.map((p, i) => '<circle cx="' + x(i) + '" cy="' + y(p.value) + '" r="4" fill="#818cf8" stroke="#0f172a" stroke-width="2"><title>' + safeAttr(p.label) + ': ' + analyticsMoney(p.value) + '</title></circle>').join("");
+    const comparePath = comparePoints && comparePoints.length ? '<path d="' + path(comparePoints) + '" fill="none" stroke="#64748b" stroke-width="3" stroke-dasharray="7 7" opacity=".8"/>' : "";
+    return '<div class="overflow-x-auto"><svg viewBox="0 0 ' + W + ' ' + H + '" class="w-full min-w-[640px] h-[300px]" role="img" aria-label="Andamento incassi"><defs><linearGradient id="analyticsArea" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#6366f1" stop-opacity=".38"/><stop offset="100%" stop-color="#6366f1" stop-opacity="0"/></linearGradient></defs>' + grid + '<path d="' + path(points) + ' L ' + x(points.length - 1) + ' ' + (top + chartH) + ' L ' + x(0) + ' ' + (top + chartH) + ' Z" fill="url(#analyticsArea)"/>' + comparePath + '<path d="' + path(points) + '" fill="none" stroke="#818cf8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>' + dots + labels + '</svg></div>';
+  }
+
+  function analyticsSvgExpenses(points) {
+    if (!points.length) return '<div class="h-[300px] flex items-center justify-center text-xs text-slate-500">Nessun dato economico nel periodo selezionato.</div>';
+    const W = 820, H = 300, left = 54, right = 18, top = 24, bottom = 48;
+    const chartW = W - left - right, chartH = H - top - bottom;
+    const max = Math.max(1, ...points.flatMap(p => [Number(p.revenue) || 0, Number(p.cost) || 0]));
+    const x = i => left + (points.length <= 1 ? chartW / 2 : (i / (points.length - 1)) * chartW);
+    const y = value => top + chartH - ((Number(value) || 0) / max) * chartH;
+    const path = key => points.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p[key]).toFixed(1)).join(" ");
+    const grid = [0, 1, 2, 3, 4].map(i => {
+      const yy = top + (chartH / 4) * i;
+      return '<line x1="' + left + '" x2="' + (W - right) + '" y1="' + yy + '" y2="' + yy + '" stroke="#23314d"/><text x="8" y="' + (yy + 4) + '" fill="#71809d" font-size="11">' + analyticsMoney(max - (max / 4) * i).replace("€ ", "") + '</text>';
+    }).join("");
+    const labels = points.map((p, i) => (i % Math.max(1, Math.ceil(points.length / 8)) === 0 || i === points.length - 1) ? '<text x="' + x(i) + '" y="' + (H - 20) + '" text-anchor="middle" fill="#8492ad" font-size="11">' + safeAttr(p.label) + '</text>' : "").join("");
+    return '<div class="overflow-x-auto"><svg viewBox="0 0 ' + W + ' ' + H + '" class="w-full min-w-[640px] h-[300px]" role="img" aria-label="Confronto spese e incassi"><defs><linearGradient id="expenseRevenue" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#34d399" stop-opacity=".25"/><stop offset="100%" stop-color="#34d399" stop-opacity="0"/></linearGradient></defs>' + grid + '<path d="' + path("revenue") + ' L ' + x(points.length - 1) + ' ' + (top + chartH) + ' L ' + x(0) + ' ' + (top + chartH) + ' Z" fill="url(#expenseRevenue)"/><path d="' + path("revenue") + '" fill="none" stroke="#34d399" stroke-width="4" stroke-linecap="round"/><path d="' + path("cost") + '" fill="none" stroke="#fb7185" stroke-width="4" stroke-linecap="round" stroke-dasharray="7 6"/>' + points.map((p, i) => '<circle cx="' + x(i) + '" cy="' + y(p.revenue) + '" r="3.5" fill="#34d399"><title>' + safeAttr(p.label) + ' — incassi ' + analyticsMoney(p.revenue) + '</title></circle><circle cx="' + x(i) + '" cy="' + y(p.cost) + '" r="3.5" fill="#fb7185"><title>' + safeAttr(p.label) + ' — spese ' + analyticsMoney(p.cost) + '</title></circle>').join("") + labels + '</svg><div class="flex gap-4 justify-center text-[11px] text-slate-400 mt-1"><span class="text-emerald-300">● Incassi</span><span class="text-rose-300">● Spese/costi</span></div></div>';
+  }
+
+  function analyticsSvgBars(entries) {
+    if (!entries.length) return '<div class="h-[300px] flex items-center justify-center text-xs text-slate-500">Nessun incasso nel periodo selezionato.</div>';
+    const W = 820, H = 300, left = 50, top = 22, bottom = 52, chartH = H - top - bottom;
+    const max = Math.max(1, ...entries.map(x => Number(x.value) || 0));
+    const step = entries.length ? (W - left - 20) / entries.length : W;
+    const barW = Math.max(8, step * .58);
+    const bars = entries.map((p, i) => {
+      const h = ((Number(p.value) || 0) / max) * chartH;
+      const xx = left + i * step + (step - barW) / 2;
+      const yy = top + chartH - h;
+      return '<g><rect x="' + xx + '" y="' + yy + '" width="' + barW + '" height="' + Math.max(2, h) + '" rx="6" fill="url(#barGradient)"><title>' + safeAttr(p.label) + ': ' + analyticsMoney(p.value) + '</title></rect><text x="' + (xx + barW / 2) + '" y="' + (H - 20) + '" text-anchor="middle" fill="#8492ad" font-size="11">' + safeAttr(p.label) + '</text></g>';
+    }).join("");
+    return '<div class="overflow-x-auto"><svg viewBox="0 0 ' + W + ' ' + H + '" class="w-full min-w-[640px] h-[300px]" role="img" aria-label="Incassi per periodo"><defs><linearGradient id="barGradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#4f46e5"/></linearGradient></defs><line x1="' + left + '" x2="' + (W - 20) + '" y1="' + (top + chartH) + '" y2="' + (top + chartH) + '" stroke="#334155"/>' + bars + '</svg></div>';
+  }
+
+  function analyticsSvgDonut(entries) {
+    const total = entries.reduce((s, x) => s + Number(x.value || 0), 0);
+    if (!total) return '<div class="h-[260px] flex items-center justify-center text-xs text-slate-500">Nessun incasso nel periodo selezionato.</div>';
+    const colors = ["#818cf8", "#22c55e", "#f59e0b", "#f472b6", "#22d3ee"];
+    let offset = 0;
+    const rings = entries.map((p, i) => {
+      const pct = Number(p.value || 0) / total;
+      const dash = (pct * 100) + " " + (100 - pct * 100);
+      const result = '<circle cx="130" cy="130" r="82" fill="none" stroke="' + colors[i % colors.length] + '" stroke-width="28" pathLength="100" stroke-dasharray="' + dash + '" stroke-dashoffset="' + (-offset * 100) + '"><title>' + safeAttr(p.label) + ': ' + analyticsMoney(p.value) + '</title></circle>';
+      offset += pct;
+      return result;
+    }).join("");
+    const legend = entries.map((p, i) => '<div class="flex items-center justify-between gap-3 text-xs"><span class="flex items-center gap-2 text-slate-300"><i class="w-2.5 h-2.5 rounded-full" style="background:' + colors[i % colors.length] + '"></i>' + safeAttr(p.label) + '</span><b class="text-white">' + analyticsMoney(p.value) + '</b></div>').join("");
+    return '<div class="grid grid-cols-1 sm:grid-cols-2 items-center gap-4"><svg viewBox="0 0 260 260" class="w-full max-w-[230px] mx-auto rotate-[-90deg]"><circle cx="130" cy="130" r="82" fill="none" stroke="#1e293b" stroke-width="28"/>' + rings + '</svg><div class="space-y-3">' + legend + '</div></div>';
+  }
+
+  function analyticsHeatmap(rows) {
+    const cells = Array.from({ length: 7 }, () => Array(24).fill(0));
+    rows.forEach(tx => { const d = analyticsDateOf(tx); cells[(d.getDay() + 6) % 7][d.getHours()] += Number(tx.total || 0); });
+    const max = Math.max(1, ...cells.flat());
+    const days = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
+    let html = '<div class="overflow-x-auto"><div class="min-w-[700px]"><div class="grid grid-cols-[48px_repeat(24,minmax(18px,1fr))] gap-1 text-[9px] text-slate-500 mb-2"><span></span>' + Array.from({ length: 24 }, (_, h) => '<span class="text-center">' + (h % 3 === 0 ? h : "") + '</span>').join("") + '</div>';
+    html += cells.map((day, di) => '<div class="grid grid-cols-[48px_repeat(24,minmax(18px,1fr))] gap-1 mb-1"><span class="text-[10px] text-slate-400 flex items-center">' + days[di] + '</span>' + day.map((value, h) => '<span class="h-5 rounded-sm" title="' + days[di] + " " + h + ":00 — " + analyticsMoney(value) + '" style="background:rgba(129,140,248,' + (value ? (.18 + .82 * value / max) : .04) + ')"></span>').join("") + '</div>').join("");
+    return html + '</div></div>';
+  }
+
+  function renderM13Lite() {
+    const transactions = state.transactions || [];
+    const revenue = transactions.reduce((sum, tx) => sum + Number(tx.total || 0), 0);
+    const cardTotal = transactions.filter(tx => tx.method === "POS Carta").reduce((sum, tx) => sum + Number(tx.total || 0), 0);
+    const cashTotal = transactions.filter(tx => tx.method === "Contanti").reduce((sum, tx) => sum + Number(tx.total || 0), 0);
+    const openOrders = state.qrOrders.filter(order => order.status !== "paid");
+    const openValue = openOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+    const average = transactions.length ? revenue / transactions.length : 0;
+    return '<div class="space-y-5"><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><h2 class="text-lg font-extrabold text-white">📊 Riepilogo operativo</h2><p class="text-xs text-slate-400 mt-1">Vista essenziale per controllare gli incassi senza dati amministrativi sensibili.</p></div><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">' +
+      '<div class="bg-slate-900 border border-emerald-500/30 rounded-2xl p-4"><div class="text-[11px] uppercase tracking-wider text-emerald-300 font-bold">Incassato oggi</div><div class="text-3xl font-black text-emerald-400 mt-1">' + analyticsMoney(revenue) + '</div><div class="text-[11px] text-slate-500 mt-1">Operazioni chiuse: ' + transactions.length + '</div></div>' +
+      '<div class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-4"><div class="text-[11px] uppercase tracking-wider text-indigo-300 font-bold">Ticket medio</div><div class="text-3xl font-black text-indigo-300 mt-1">' + analyticsMoney(average) + '</div><div class="text-[11px] text-slate-500 mt-1">Media per chiusura</div></div>' +
+      '<div class="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div class="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Carta / Contanti</div><div class="text-lg font-black text-white mt-2">' + analyticsMoney(cardTotal) + ' / ' + analyticsMoney(cashTotal) + '</div><div class="text-[11px] text-slate-500 mt-1">Totali da verificare a fine turno</div></div>' +
+      '<div class="bg-slate-900 border border-amber-500/30 rounded-2xl p-4"><div class="text-[11px] uppercase tracking-wider text-amber-300 font-bold">Ordini da incassare</div><div class="text-3xl font-black text-amber-300 mt-1">' + openOrders.length + '</div><div class="text-[11px] text-slate-500 mt-1">Valore aperto: ' + analyticsMoney(openValue) + '</div></div></div>' +
+      '<div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><div class="flex items-center justify-between mb-4"><h3 class="font-extrabold text-white">🧾 Ultimi incassi</h3><button onclick="switchModule(&quot;m07&quot;)" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-3 py-2 rounded-xl">Vai alla cassa</button></div><div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="text-slate-400 border-b border-slate-800"><tr><th class="pb-2">Ora</th><th class="pb-2">Tavolo</th><th class="pb-2">Metodo</th><th class="pb-2 text-right">Importo</th></tr></thead><tbody class="divide-y divide-slate-800/70">' + transactions.slice(0, 8).map(tx => '<tr><td class="py-2.5 text-slate-400">' + safeAttr(tx.timestamp || "—") + '</td><td class="py-2.5 font-bold text-white">' + safeAttr(tx.tableName || "Banco") + '</td><td class="py-2.5 text-slate-300">' + safeAttr(tx.method || "—") + '</td><td class="py-2.5 text-right font-extrabold text-emerald-400">' + analyticsMoney(tx.total) + '</td></tr>').join("") + (transactions.length ? "" : '<tr><td colspan="4" class="py-8 text-center text-slate-500">Nessun incasso registrato.</td></tr>') + '</tbody></table></div></div></div>';
+  }
+
+  function renderM13() {
+    if (currentOperator?.role === "Cassiere") return renderM13Lite();
+    analyticsInitRange();
+    const start = new Date(analyticsStart), end = new Date(analyticsEnd);
+    const tx = analyticsRows().filter(t => { const d = analyticsDateOf(t); return d >= start && d <= end; });
+    const duration = Math.max(1, end.getTime() - start.getTime());
+    const prevStart = new Date(start.getTime() - duration - 1), prevEnd = new Date(start.getTime() - 1);
+    const prevTx = analyticsCompare ? analyticsRows().filter(t => { const d = analyticsDateOf(t); return d >= prevStart && d <= prevEnd; }) : [];
+    const revenue = tx.reduce((s, t) => s + Number(t.total || 0), 0);
+    const margin = tx.reduce((s, t) => s + Number(t.margin ?? (Number(t.total || 0) - Number(t.cost || 0))), 0);
+    const previousRevenue = prevTx.reduce((s, t) => s + Number(t.total || 0), 0);
+    const delta = previousRevenue ? ((revenue - previousRevenue) / previousRevenue) * 100 : null;
+    const gran = analyticsGranularity;
+    const trend = analyticsBuckets(start, end, tx, gran);
+    const prevTrend = analyticsBuckets(prevStart, prevEnd, prevTx, gran);
+    const payments = {};
+    const products = {};
+    tx.forEach(t => { payments[t.method || "Altro"] = (payments[t.method || "Altro"] || 0) + Number(t.total || 0); (t.items || []).forEach(i => { products[i.name || i.id || "Prodotto"] = (products[i.name || i.id || "Prodotto"] || 0) + Number(i.qty || 0); }); });
+    const paymentEntries = Object.entries(payments).map(x => ({ label: x[0], value: x[1] }));
+    const topProducts = Object.entries(products).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const avg = tx.length ? revenue / tx.length : 0;
+    const unavailable = (state.catalog || []).filter(i => i.available === false);
+    const lowStock = (state.inventory || []).filter(i => Number(i.stock || 0) < Number(i.minStock || 0));
+    const deltaText = delta === null ? "Nessun confronto" : (delta >= 0 ? "▲ +" : "▼ ") + delta.toFixed(1) + "% vs periodo precedente";
+    const deltaClass = delta === null ? "text-slate-400" : delta >= 0 ? "text-emerald-400" : "text-rose-400";
+    const card = (icon, title, value, note, color) => '<div class="relative overflow-hidden bg-slate-900 border border-slate-800 rounded-2xl p-4"><div class="absolute -right-4 -top-5 text-6xl opacity-[.07]">' + icon + '</div><div class="text-[10px] uppercase tracking-widest text-slate-400 font-extrabold">' + title + '</div><div class="text-2xl font-black ' + color + ' mt-2">' + value + '</div><div class="text-[11px] text-slate-500 mt-1">' + note + '</div></div>';
+    const quick = [["today", "Oggi"], ["yesterday", "Ieri"], ["7", "7 giorni"], ["30", "30 giorni"], ["month", "Mese"], ["quarter", "Trimestre"], ["year", "Anno"], ["all", "Tutto"]];
+    const periodText = new Date(analyticsStart).toLocaleString("it-IT") + " → " + new Date(analyticsEnd).toLocaleString("it-IT");
+    const expenseTrend = analyticsEconomicBuckets(start, end, tx, gran);
+    const analyticsTools = '<div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-black text-white">🧪 Scenario e importazione dati</h3><p class="text-[11px] text-slate-500">Prova i grafici senza toccare gli incassi reali.</p></div><div class="flex flex-wrap gap-2"><button onclick="analyticsLoadDemoData()" class="bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold px-3 py-2 rounded-xl">✨ Carica dati demo</button><label class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-3 py-2 rounded-xl cursor-pointer">📥 Importa CSV<input type="file" accept=".csv,text/csv" onchange="handleAnalyticsImport(event)" class="hidden"></label>' + (analyticsDemoMode ? '<button onclick="analyticsUseMainData()" class="bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold px-3 py-2 rounded-xl">↩️ Analitiche reali</button>' : '') + '</div></div><div class="mt-3 p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400">Formato CSV consigliato: <b class="text-slate-200">data;totale;costo;metodo;tavolo</b>. Modalità attiva: <b class="' + (analyticsDemoMode ? "text-fuchsia-300" : "text-emerald-300") + '">' + (analyticsDemoMode ? "DEMO / IMPORTATO" : "DATI AZIENDALI REALI") + '</b></div></div><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><div class="flex justify-between items-center mb-2"><div><h3 class="font-black text-white">💸 Spese vs incassi</h3><p class="text-[11px] text-slate-500">Confronto economico del periodo selezionato</p></div><span class="text-[11px] text-slate-400">verde = entrate · rosso = costi</span></div>' + analyticsSvgExpenses(expenseTrend) + '</div>';
+    return analyticsTools + '<div class="space-y-5">' +
+      '<div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden"><div class="p-5 bg-gradient-to-r from-indigo-950/80 via-slate-900 to-cyan-950/50"><div class="flex flex-wrap justify-between gap-4"><div><div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-400/20 text-[10px] uppercase tracking-widest text-indigo-200 font-extrabold">Executive dashboard</div><h2 class="text-xl font-black text-white mt-3">Analitica avanzata</h2><p class="text-xs text-slate-400 mt-1">Una vista unica per capire fatturato, ritmo di vendita e anomalie operative.</p></div><button onclick="exportAnalyticsCsv()" class="self-start bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 rounded-xl text-xs font-extrabold text-white">⬇️ Esporta dati</button></div><div class="mt-5 flex flex-wrap gap-2">' + quick.map(q => '<button onclick="analyticsSetPreset(&quot;' + q[0] + '&quot;)" class="px-3 py-2 rounded-xl text-[11px] font-bold ' + (q[0] === "today" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700") + '">' + q[1] + '</button>').join("") + '</div><div class="mt-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"><label class="md:col-span-4 text-[11px] font-bold text-slate-300">Inizio periodo<input id="analyticsStart" type="datetime-local" value="' + safeAttr(analyticsStart) + '" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white"></label><label class="md:col-span-4 text-[11px] font-bold text-slate-300">Fine periodo<input id="analyticsEnd" type="datetime-local" value="' + safeAttr(analyticsEnd) + '" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white"></label><button onclick="applyAnalyticsRange()" class="md:col-span-2 bg-indigo-600 hover:bg-indigo-500 px-3 py-2.5 rounded-xl text-xs font-extrabold">Applica</button><label class="md:col-span-2 flex items-center gap-2 text-[11px] font-bold text-slate-300"><input type="checkbox" ' + (analyticsCompare ? "checked" : "") + ' onchange="analyticsCompare=this.checked; renderAll()" class="w-4 h-4 accent-indigo-500"> Confronta</label></div><div class="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">Periodo attivo: <b class="text-indigo-200">' + safeAttr(periodText) + '</b><label class="flex items-center gap-2 ml-auto text-slate-300">Raggruppa per<select onchange="analyticsGranularity=this.value; renderAll()" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200"><option value="hour" ' + (gran === "hour" ? "selected" : "") + '>ora</option><option value="day" ' + (gran === "day" ? "selected" : "") + '>giorno</option><option value="week" ' + (gran === "week" ? "selected" : "") + '>settimana</option><option value="month" ' + (gran === "month" ? "selected" : "") + '>mese</option></select></label></div></div></div>' +
+      '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">' + card("€", "Incasso", analyticsMoney(revenue), tx.length + " operazioni", "text-emerald-400") + card("↗", "Margine stimato", analyticsMoney(margin), "dopo i costi registrati", "text-cyan-300") + card("◉", "Ticket medio", analyticsMoney(avg), "per chiusura cassa", "text-indigo-300") + card("#", "Operazioni", String(tx.length), "nel periodo", "text-white") + card("↕", "Tendenza", delta === null ? "—" : (delta >= 0 ? "+" : "") + delta.toFixed(1) + "%", deltaText, deltaClass) + '</div>' +
+      '<div class="grid grid-cols-1 xl:grid-cols-12 gap-5"><div class="xl:col-span-8 bg-slate-900 border border-slate-800 rounded-2xl p-5"><div class="flex justify-between gap-3 mb-2"><div><h3 class="font-black text-white">Andamento incassi</h3><p class="text-[11px] text-slate-500">Linea piena = periodo scelto · tratteggiata = confronto</p></div><span class="text-xs font-bold text-indigo-300">' + analyticsMoney(revenue) + '</span></div>' + analyticsSvgLine(trend, analyticsCompare ? prevTrend : []) + '</div><div class="xl:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-black text-white mb-1">Mix pagamenti</h3><p class="text-[11px] text-slate-500 mb-2">Distribuzione del fatturato</p>' + analyticsSvgDonut(paymentEntries) + '</div></div>' +
+      '<div class="grid grid-cols-1 xl:grid-cols-12 gap-5"><div class="xl:col-span-8 bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-black text-white mb-1">Ritmo degli incassi</h3><p class="text-[11px] text-slate-500 mb-2">Barre aggregate nel livello temporale selezionato</p>' + analyticsSvgBars(trend) + '</div><div class="xl:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-black text-white mb-1">Prodotti più venduti</h3><p class="text-[11px] text-slate-500 mb-4">Solo scontrini con righe prodotto</p><div class="space-y-3">' + (topProducts.length ? topProducts.map((p, i) => '<div class="flex items-center gap-3"><span class="w-6 h-6 rounded-lg bg-slate-800 text-[11px] font-black text-slate-300 flex items-center justify-center">' + (i + 1) + '</span><span class="truncate flex-1 text-xs text-slate-200">' + safeAttr(p[0]) + '</span><b class="text-xs text-fuchsia-300">' + p[1].toFixed(0) + '</b></div>') .join("") : '<div class="text-xs text-slate-500 py-5 text-center">Dettaglio prodotto non presente negli incassi selezionati.</div>') + '</div></div></div>' +
+      '<div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><div class="flex justify-between items-center mb-3"><div><h3 class="font-black text-white">Mappa oraria dell’attività</h3><p class="text-[11px] text-slate-500">Dove si concentra il fatturato durante la settimana</p></div><span class="text-[11px] text-slate-500">intensità = incasso</span></div>' + analyticsHeatmap(tx) + '</div>' +
+      '<div class="grid grid-cols-1 md:grid-cols-2 gap-5"><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-black text-white mb-3">⚠️ Azioni consigliate</h3><div class="space-y-2 text-xs">' + (lowStock.length ? '<div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200">Controlla <b>' + lowStock.length + '</b> ingredienti sotto scorta minima.</div>' : '<div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200">Scorte sopra la soglia minima.</div>') + (unavailable.length ? '<div class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200"><b>' + unavailable.length + '</b> prodotti non disponibili nel menù.</div>' : '<div class="p-3 rounded-xl bg-slate-800 text-slate-300">Nessun prodotto esaurito.</div>') + '</div></div><div class="bg-slate-900 border border-slate-800 rounded-2xl p-5"><h3 class="font-black text-white mb-3">📌 Nota sui dati</h3><p class="text-xs leading-relaxed text-slate-400">I grafici usano gli incassi chiusi del periodo selezionato. Gli scontrini creati prima dell’aggiornamento che non hanno data completa vengono interpretati nella giornata corrente; i nuovi incassi hanno data e ora precise.</p></div></div>' +
+    '</div>';
+  }
+
+  // =========================================================================
+  // 8. MODULO 09: MAGAZZINO & COSTI
   // =========================================================================
   function renderM09() {
     const q = (document.getElementById("inventorySearch")?.value || "").toLowerCase();
@@ -1114,14 +1743,35 @@
             return `
               <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs space-y-1">
                 <div class="flex justify-between font-bold text-white"><span>${gs.name}</span><span class="text-indigo-400">€ ${gs.sellPriceHour.toFixed(2)}/ora</span></div>
+                <div class="flex justify-between text-slate-400"><span>Numero postazioni:</span><span class="font-bold text-white">${Math.max(1, Number(gs.quantity) || 1)}</span></div>
                 <div class="flex justify-between text-slate-400"><span>Costi orari (energia+licenze+usura):</span><span>€ ${hourlyCost.toFixed(2)}/ora</span></div>
                 <div class="flex justify-between font-extrabold text-emerald-400"><span>Utile Orario Netto:</span><span>+ € ${netMargin.toFixed(2)}/ora</span></div>
+                <button onclick="editGameStation('${gs.id}')" class="mt-2 w-full px-3 py-2 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-300 font-bold">⚙️ Modifica costi e quantità</button>
               </div>
             `;
           }).join("")}
         </div>
       </div>
     `;
+  }
+
+  function editGameStation(id) {
+    const gs = state.gameStations.find(x => x.id === id);
+    if (!gs) return;
+    document.body.insertAdjacentHTML('beforeend', `<div id="gameStationForm" class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"><form onsubmit="saveGameStation(event, '${gs.id}')" class="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4"><div><h3 class="font-extrabold text-white">🎮 Modifica postazione gaming</h3><p class="text-xs text-slate-400 mt-1">Aggiorna il numero di postazioni e tutti i costi usati nel calcolo del margine.</p></div><label class="block text-xs font-bold text-slate-300">Nome postazione<input id="gsName" required maxlength="100" value="${safeAttr(gs.name)}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><div class="grid grid-cols-2 gap-3"><label class="text-xs font-bold text-slate-300">Numero postazioni<input id="gsQuantity" type="number" min="1" max="100" step="1" required value="${Math.max(1, Number(gs.quantity) || 1)}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Prezzo vendita/ora (€)<input id="gsSellPrice" type="number" min="0" step="0.01" required value="${Number(gs.sellPriceHour || 0).toFixed(2)}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label></div><div class="grid grid-cols-2 sm:grid-cols-3 gap-3"><label class="text-xs font-bold text-slate-300">Consumo kWh/ora<input id="gsKwh" type="number" min="0" step="0.01" required value="${Number(gs.kwhHour || 0).toFixed(2)}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Costo energia/kWh<input id="gsEnergy" type="number" min="0" step="0.01" required value="${Number(gs.energyCostKwh || 0).toFixed(2)}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Licenza/ora (€)<input id="gsLicense" type="number" min="0" step="0.01" required value="${Number(gs.licenseHour || 0).toFixed(2)}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Manutenzione/ora (€)<input id="gsMaintenance" type="number" min="0" step="0.01" required value="${Number(gs.maintenanceHour || 0).toFixed(2)}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label><label class="text-xs font-bold text-slate-300">Ammortamento/ora (€)<input id="gsDepreciation" type="number" min="0" step="0.01" required value="${Number(gs.depreciationHour || 0).toFixed(2)}" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white" /></label></div><div class="flex justify-end gap-2"><button type="button" onclick="document.getElementById('gameStationForm').remove()" class="px-3 py-2 rounded-xl bg-slate-700 text-white">Annulla</button><button class="px-3 py-2 rounded-xl bg-indigo-600 text-white font-bold">Salva modifiche</button></div></form></div>`);
+  }
+
+  async function saveGameStation(e, id) {
+    e.preventDefault();
+    const gs = state.gameStations.find(x => x.id === id);
+    if (!gs) return;
+    const val = key => Number(document.getElementById(key).value);
+    const quantity = val('gsQuantity');
+    const values = ['gsSellPrice', 'gsKwh', 'gsEnergy', 'gsLicense', 'gsMaintenance', 'gsDepreciation'].map(val);
+    if (!Number.isInteger(quantity) || quantity < 1 || values.some(x => !Number.isFinite(x) || x < 0)) return notifyAdmin('⚠️ Inserisci quantità e costi validi.');
+    gs.name = document.getElementById('gsName').value.trim();
+    gs.quantity = quantity; gs.sellPriceHour = Number(values[0].toFixed(2)); gs.kwhHour = Number(values[1].toFixed(2)); gs.energyCostKwh = Number(values[2].toFixed(2)); gs.licenseHour = Number(values[3].toFixed(2)); gs.maintenanceHour = Number(values[4].toFixed(2)); gs.depreciationHour = Number(values[5].toFixed(2));
+    document.getElementById('gameStationForm').remove(); await syncEngine.pushFullSnapshot(false); renderAll(); notifyAdmin(`✅ ${gs.name} aggiornato.`);
   }
 
   async function adjustStock(idx, delta) {
@@ -1458,10 +2108,18 @@
     const op = state.operators.find(o => o.id === opId);
     if (!op || op.id === "OP1") return notifyAdmin("⛔ L’Admin principale non può essere eliminato.");
     if (!confirm(`Eliminare definitivamente l’utente ${op.fullName} (${op.username})?`)) return;
-    const res = await fetch('/api/operator-delete', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username: op.username }) });
-    if (!res.ok) return notifyAdmin('⛔ Eliminazione non riuscita.');
+    let data;
+    try {
+      const res = await fetch('/api/operator-delete', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username: op.username }) });
+      data = await res.json();
+      if (!res.ok) return notifyAdmin('⛔ Eliminazione non riuscita: ' + (data.error || 'server non autorizzato') + '.');
+    } catch (_) {
+      return notifyAdmin('⛔ Server non raggiungibile: account non eliminato.');
+    }
     state.operators = state.operators.filter(x => x.id !== opId);
-    await syncEngine.pushFullSnapshot(false);
+    syncEngine.saveLocalState(true);
+    if (syncEngine.serverMode) await syncEngine.pullFromServer();
+    state = syncEngine.state;
     renderAll();
     notifyAdmin(`🗑️ Utente ${op.username} eliminato.`);
   }
@@ -1470,9 +2128,19 @@
   // 11. QR CODES MODAL
   // =========================================================================
   async function showQrModal() {
-    const tableTokens = await (await fetch("/api/tokens")).json();
-    const host = syncEngine.lanIp || location.hostname;
-    const baseDir = `${location.protocol}//${host}:${syncEngine.lanPort || location.port || 8081}/`;
+    if (!syncEngine.serverMode || !syncEngine.lanIp) {
+      notifyAdmin("⚠️ Avvia il gestionale dal server LAN, non aprire il file HTML direttamente. Il QR deve usare l’IP Wi‑Fi del PC.");
+      return;
+    }
+    const tokenResponse = await fetch("/api/tokens", { cache: "no-store" });
+    const tableTokens = await tokenResponse.json();
+    if (!tokenResponse.ok || !state.tables.every(t => tableTokens[t.id])) {
+      notifyAdmin("⚠️ Impossibile generare i QR: token tavoli non disponibili.");
+      return;
+    }
+    const protocol = location.protocol === "https:" ? "https:" : "http:";
+    const host = syncEngine.lanIp;
+    const baseDir = `${protocol}//${host}:${syncEngine.lanPort || 8081}/`;
     const grid = document.getElementById("qrGrid");
     document.getElementById('qrBaseUrlNote').textContent = `Apri ${baseDir} sul telefono collegato alla stessa rete Wi‑Fi. Se Safari non apre il link, verifica che il PC e l’iPhone siano sulla stessa rete e che la porta ${syncEngine.lanPort || 8081} sia consentita.`;
     grid.innerHTML = state.tables.map(t => {
@@ -1490,6 +2158,12 @@
     const m = document.getElementById("qrModal");
     m.classList.remove("hidden");
     m.classList.add("flex");
+  }
+
+  async function regenerateQrCodes() {
+    if (!syncEngine.serverMode) return notifyAdmin("⚠️ Avvia il gestionale dal server LAN prima di aggiornare i QR.");
+    await showQrModal();
+    notifyAdmin("✅ QR aggiornati. I codici stampati restano validi.");
   }
 
   function closeQrModal() {
@@ -1514,6 +2188,7 @@
     else if (currentModule === "m10") ws.innerHTML = renderM10();
     else if (currentModule === "m11") ws.innerHTML = renderM11();
     else if (currentModule === "m12") ws.innerHTML = renderM12();
+    else if (currentModule === "m13") ws.innerHTML = renderM13();
   }
 
   window.addEventListener("DOMContentLoaded", async () => {
@@ -1548,5 +2223,10 @@
     }
 
     applySessionUI();
-    setInterval(() => { if (currentOperator && currentModule === "m10") renderAll(); }, 30000);
+    setInterval(() => {
+      if (currentOperator && currentModule === "m10") renderAll();
+      checkAutomaticDayClose();
+    }, 30000);
+    checkAutomaticDayClose();
   });
+

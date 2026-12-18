@@ -351,6 +351,8 @@ function getDefaultState() {
         total: 74.00,
         method: "POS Carta",
         operator: "Sara (Cassiera)",
+        cost: 0,
+        margin: 74.00,
         timestamp: "12:45"
       },
       {
@@ -363,6 +365,8 @@ function getDefaultState() {
         total: 36.00,
         method: "Contanti",
         operator: "Sara (Cassiera)",
+        cost: 0,
+        margin: 36.00,
         timestamp: "13:15"
       }
     ],
@@ -398,9 +402,9 @@ function getDefaultState() {
       }
     ],
     gameStations: [
-      { id: "GS1", name: "Arena VR Free-Roam (Postazione)", sellPriceHour: 36.00, kwhHour: 0.85, energyCostKwh: 0.28, licenseHour: 1.80, maintenanceHour: 1.45, depreciationHour: 1.40 },
-      { id: "GS2", name: "Simulatore F1 Dinamico 3-DOF", sellPriceHour: 66.00, kwhHour: 1.20, energyCostKwh: 0.28, licenseHour: 2.50, maintenanceHour: 2.80, depreciationHour: 3.65 },
-      { id: "GS3", name: "PC Gaming RTX 4080 Pro", sellPriceHour: 8.00, kwhHour: 0.55, energyCostKwh: 0.28, licenseHour: 0.35, maintenanceHour: 0.25, depreciationHour: 0.40 }
+      { id: "GS1", name: "Arena VR Free-Roam (Postazione)", quantity: 2, sellPriceHour: 36.00, kwhHour: 0.85, energyCostKwh: 0.28, licenseHour: 1.80, maintenanceHour: 1.45, depreciationHour: 1.40 },
+      { id: "GS2", name: "Simulatore F1 Dinamico 3-DOF", quantity: 2, sellPriceHour: 66.00, kwhHour: 1.20, energyCostKwh: 0.28, licenseHour: 2.50, maintenanceHour: 2.80, depreciationHour: 3.65 },
+      { id: "GS3", name: "PC Gaming RTX 4080 Pro", quantity: 4, sellPriceHour: 8.00, kwhHour: 0.55, energyCostKwh: 0.28, licenseHour: 0.35, maintenanceHour: 0.25, depreciationHour: 0.40 }
     ],
     bookings: [
       { id: "BK-01", date: new Date().toISOString().slice(0, 10), start: "16:00", end: "18:30", resource: "Sala Feste VIP", title: "Compleanno Marco (14 anni)", guests: 14, deposit: "paid", depositAmount: 100, notes: "Torta ore 17:45, 2 allergie lattosio" },
@@ -475,7 +479,11 @@ class InfinitySyncEngine {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.tables && parsed.catalog && parsed.operators) return parsed;
+        if (parsed && parsed.tables && parsed.catalog && parsed.operators) {
+          parsed.gameStations = (parsed.gameStations || []).map(gs => ({ ...gs, quantity: Math.max(1, Number(gs.quantity) || 1) }));
+          parsed.transactions = (parsed.transactions || []).map(tx => ({ ...tx, cost: Math.max(0, Number(tx.cost) || 0), margin: Number.isFinite(Number(tx.margin)) ? Number(tx.margin) : Number(tx.total || 0) - Math.max(0, Number(tx.cost) || 0) }));
+          return parsed;
+        }
       }
     } catch (e) {}
     const def = getDefaultState();
@@ -675,16 +683,36 @@ class InfinitySyncEngine {
         this.state.transactions.unshift(p.tx);
         if (p.tableId) {
           const tbl = this.state.tables.find(t => t.id === p.tableId);
-          if (tbl) {
-            tbl.status = "cleaning";
-            tbl.occupiedSeats = 0;
-            tbl.total = 0;
-          }
-          this.state.qrOrders.forEach(o => {
-            if (o.tableId === p.tableId && o.status !== "paid") {
-              o.status = "paid";
+          if (p.partial && Array.isArray(p.settledItems)) {
+            for (const settled of p.settledItems) {
+              const order = this.state.qrOrders.find(o => o.id === settled.orderId && o.tableId === p.tableId && o.status !== "paid");
+              if (!order) continue;
+              let remaining = Math.max(0, Number(settled.qty) || 0);
+              for (let i = order.items.length - 1; i >= 0 && remaining > 0; i--) {
+                const line = order.items[i];
+                if (line.id !== settled.id || (line.note || "") !== (settled.note || "")) continue;
+                const removed = Math.min(line.qty, remaining);
+                line.qty -= removed; remaining -= removed;
+                if (line.qty <= 0) order.items.splice(i, 1);
+              }
+              order.total = Number(order.items.reduce((sum, line) => sum + line.qty * line.price, 0).toFixed(2));
+              if (!order.items.length || order.total <= 0) order.status = "paid";
             }
-          });
+            const openTotal = this.state.qrOrders.filter(o => o.tableId === p.tableId && o.status !== "paid").reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+            if (tbl) {
+              tbl.total = Number(openTotal.toFixed(2));
+              if (openTotal <= 0) { tbl.status = "cleaning"; tbl.occupiedSeats = 0; }
+            }
+          } else {
+            if (tbl) {
+              tbl.status = "cleaning";
+              tbl.occupiedSeats = 0;
+              tbl.total = 0;
+            }
+            this.state.qrOrders.forEach(o => {
+              if (o.tableId === p.tableId && o.status !== "paid") o.status = "paid";
+            });
+          }
           this.state.serviceAlerts.forEach(a => {
             if (a.tableId === p.tableId && a.type === "bill") {
               a.resolved = true;

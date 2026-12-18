@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Infinity Manager v3: server LAN con login, QR firmati e scontrini PDF."""
-import base64, hashlib, hmac, json, os, re, secrets, socket, sqlite3, threading, time, shutil
+import base64, hashlib, hmac, json, os, re, secrets, socket, sqlite3, threading, time, shutil, msvcrt, ssl
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -8,8 +8,38 @@ from urllib.parse import urlparse, parse_qs
 BASE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(BASE)
 PORT, ITER = int(os.environ.get("INFINITY_PORT", "8081")), 600_000
+TLS_CERT = os.environ.get("INFINITY_TLS_CERT", "")
+TLS_KEY = os.environ.get("INFINITY_TLS_KEY", "")
+REQUIRE_TLS = os.environ.get("INFINITY_REQUIRE_HTTPS", "0") == "1"
 DB, STATE, KEY, OUT, BACKUPS = "credenziali.db", "infinity_lan_state.json", "secret.key", "scontrini", "backup"
 LOCK, SESSIONS, FAILS = threading.RLock(), {}, {}
+INSTANCE_LOCK = None
+REQUEST_LIMITS = {}
+
+def acquire_instance_lock():
+    """Impedisce l'avvio di più server Infinity Manager sulla stessa macchina."""
+    global INSTANCE_LOCK
+    path = os.path.join(BASE, ".infinity_server.lock")
+    INSTANCE_LOCK = open(path, "a+")
+    INSTANCE_LOCK.seek(0)
+    INSTANCE_LOCK.write("1")
+    INSTANCE_LOCK.flush()
+    INSTANCE_LOCK.seek(0)
+    try:
+        msvcrt.locking(INSTANCE_LOCK.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        print(f"Server già attivo: chiudi la vecchia istanza prima di usare la porta {PORT}.")
+        raise SystemExit(1)
+
+def allow_request(key, limit=120, window=60):
+    now = time.time()
+    recent = [t for t in REQUEST_LIMITS.get(key, []) if now - t < window]
+    if len(recent) >= limit:
+        REQUEST_LIMITS[key] = recent
+        return False
+    recent.append(now)
+    REQUEST_LIMITS[key] = recent
+    return True
 
 def db(sql, args=()):
     c = sqlite3.connect(DB)
@@ -43,12 +73,14 @@ def init():
     if not os.path.exists(KEY):
         with open(KEY, "wb") as f:
             f.write(secrets.token_bytes(32))
+    import_anagrafica_products()
 
 def invite_hash(token_value):
     return hashlib.sha256(str(token_value).encode()).hexdigest()
 
 def public_base_url():
-    return os.environ.get("INFINITY_PUBLIC_URL", f"http://{local_ip()}:{PORT}").rstrip("/")
+    scheme = "https" if TLS_CERT and TLS_KEY else "http"
+    return os.environ.get("INFINITY_PUBLIC_URL", f"{scheme}://{local_ip()}:{PORT}").rstrip("/")
 
 def token(table_id):
     with open(KEY, "rb") as f:
@@ -73,6 +105,89 @@ def save(d):
     with open(STATE + ".tmp", "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False)
     os.replace(STATE + ".tmp", STATE)
+
+def imported_category(name):
+    value = name.upper()
+    if any(x in value for x in ("CAFFE", "TE'", "TISANA", "CAPPUCC", "CORNET", "BRIOCHE", "MUFFIN", "DOLCE", "GELATO", "CROSTAT", "PASTICCIOT", "MARITOZZO")):
+        return "Caffetteria & Colazione"
+    if any(x in value for x in ("BIRRA", "PROSECCO", "VINO", "SPRITZ", "GIN", "COCKTAIL", "AMARO", "CAMPARI", "SODA", "COLA", "FANTA", "TONIC", "RED BULL", "MONSTER", "ACQUA")):
+        return "Drink & Bar"
+    if any(x in value for x in ("MENU GAME", "FLOOR", "VR", "GAMING")):
+        return "Gaming & VR"
+    return "Food & Extra"
+
+def imported_emoji(name):
+    value = name.upper()
+    if any(x in value for x in ("CAFFE", "CAPPUCC", "ESPRESS", "GINSENG", "ORZO", "TE'", "TISANA", "CAMOMILLA", "INFUSO")): return "☕"
+    if any(x in value for x in ("CORNET", "BRIOCHE", "MUFFIN", "CIAMBELLA", "CROSTAT", "PASTICCIOT", "MARITOZZO", "KRAPFEN", "DONUT", "BROWNIES", "SOUFFLE", "STRUDEL")): return "🥐"
+    if any(x in value for x in ("BIRRA", "BECK", "MENABREA", "ICHNUSA", "CORONA", "HEINEKEN", "TUBORG", "RAFFO", "BJORN", "TENNENT", "PERONI", "NASTRO")): return "🍺"
+    if any(x in value for x in ("VINO", "PROSECCO", "SPUMANTE")): return "🍷"
+    if any(x in value for x in ("SPRITZ", "GIN ", "COCKTAIL", "NEGRONI", "RUM ", "CICCHETTO", "BITTER", "CAMPARI", "AMARO", "GRAPPA")): return "🍸"
+    if any(x in value for x in ("COCA", "FANTA", "SODA", "CRODINO", "CEDRATA", "CHINOTTO", "TONIC", "RED BULL", "MONSTER", "SUCCO", "SPREMUTA", "ACQUA")): return "🥤"
+    if any(x in value for x in ("PATATIN", "CROSTINI", "BRUSCHETT", "RUSTICI", "ROSTICC", "POPIZZE", "OLIVE", "SNACK", "NACHOS")): return "🍟"
+    if any(x in value for x in ("PANINO", "PANINETTO", "TOAST", "PIADINA", "TRAMEZZ", "FLOOR")): return "🥪"
+    if any(x in value for x in ("TAGLIERE", "APERITIVO", "PRIMO", "SECONDO", "MENU'", "MENU ", "INSALAT", "MACEDONIA", "PATATE")): return "🍽️"
+    if any(x in value for x in ("GELATO", "MAGNUM", "LIUK", "CUCCIOLONE", "GHIACCIOLO", "FIOR DI FRAGOLA")): return "🍨"
+    if any(x in value for x in ("KINDER", "MILKA", "TWIX", "MARS", "GOLEADOR", "VIVIDENT", "MENTOS", "FRISK", "BIG BABOL", "CHUPA", "CARAMEL")): return "🍫"
+    if any(x in value for x in ("GAME", "GAMING", "VR")): return "🎮"
+    if "TOO GOOD TO GO" in value: return "🎁"
+    if "ACCENDINO" in value or "PERONCINO" in value: return "🔥"
+    if "PENNA" in value or "PORTACHIAVI" in value: return "🎁"
+    return "🍽️"
+
+def import_anagrafica_products():
+    """Importa una sola volta i prodotti dell'anagrafica nel catalogo condiviso."""
+    path = os.path.join(BASE, "anagrafica.txt")
+    if not os.path.exists(path):
+        return
+    d = load()
+    snapshot = d.get("snapshot") or {}
+    catalog = snapshot.get("catalog")
+    if not isinstance(catalog, list):
+        return
+    existing_codes = {str(item.get("externalCode")) for item in catalog if item.get("externalCode")}
+    existing_names = {str(item.get("name", "")).strip().casefold() for item in catalog}
+    imported = 0
+    with open(path, encoding="utf-8-sig") as source:
+        for raw in source:
+            fields = [part.strip() for part in raw.strip().split(";")]
+            if len(fields) < 4:
+                continue
+            name, price_raw, vat_raw, code = fields[:4]
+            if not name or not code:
+                continue
+            try:
+                price = float(price_raw.replace(",", ".")) if price_raw else 0.0
+                vat = float(vat_raw.replace("%", "").replace(",", ".")) if vat_raw else 0.0
+            except ValueError:
+                continue
+            if code in existing_codes or name.casefold() in existing_names:
+                continue
+            catalog.append({"id": "ANA-" + code, "externalCode": code, "name": name, "category": imported_category(name), "price": round(price, 2), "cost": 0.0, "vatRate": vat, "emoji": imported_emoji(name), "veg": False, "available": price > 0, "desc": "Prodotto importato dall'anagrafica."})
+            existing_codes.add(code); existing_names.add(name.casefold()); imported += 1
+    financial_changed = False
+    default_quantities = {"GS1": 2, "GS2": 2, "GS3": 4}
+    for station in snapshot.get("gameStations", []) or []:
+        if not isinstance(station.get("quantity"), (int, float)) or station.get("quantity", 0) < 1:
+            station["quantity"] = default_quantities.get(station.get("id"), 1)
+            financial_changed = True
+    for transaction in snapshot.get("transactions", []) or []:
+        if "cost" not in transaction:
+            transaction["cost"] = 0.0
+            financial_changed = True
+    for item in catalog:
+        if item.get("externalCode") and item.get("emoji") in (None, "🍽️"):
+            item["emoji"] = imported_emoji(item.get("name", ""))
+            financial_changed = True
+        if "margin" not in transaction:
+            transaction["margin"] = round(float(transaction.get("total", 0) or 0) - float(transaction.get("cost", 0) or 0), 2)
+            financial_changed = True
+    if imported or financial_changed:
+        snapshot["catalog"] = catalog
+        snapshot["lastUpdated"] = int(time.time() * 1000)
+        d["snapshot"] = snapshot
+        save(d)
+        print(f"Importati {imported} prodotti da anagrafica.txt.")
 
 def clean(s, n=60):
     return re.sub(r"[<>\"'`&\\\x00-\x1f]", "", str(s or "")).strip()[:n]
@@ -106,16 +221,99 @@ def make_pdf(path, lines):
     with open(path, "wb") as f:
         f.write(out)
 
+def close_business_day(d):
+    snapshot = d.get("snapshot") or {}
+    open_qr_orders = [o for o in snapshot.get("qrOrders", []) if o.get("status") != "paid"]
+    open_tables = [t for t in snapshot.get("tables", []) if (float(t.get("total", 0) or 0) > 0)]
+    if open_qr_orders or open_tables:
+        raise ValueError(f"Impossibile chiudere: ci sono {len(open_qr_orders)} comande o conti ancora aperti")
+    day_number = max(1, int(d.get("dayNumber", 1) or 1))
+    day_dir = os.path.join(OUT, str(day_number))
+    os.makedirs(day_dir, exist_ok=True)
+    transactions = snapshot.get("transactions", []) or []
+    total = sum(float(t.get("total", 0) or 0) for t in transactions)
+    cash = sum(float(t.get("total", 0) or 0) for t in transactions if t.get("method") == "Contanti")
+    card = sum(float(t.get("total", 0) or 0) for t in transactions if t.get("method") == "POS Carta")
+    costs = sum(float(t.get("cost", 0) or 0) for t in transactions)
+    lines = ["INFINITY MANAGER", f"RESOCONTO GIORNATA {day_number}", datetime.now().strftime("Chiusura: %d/%m/%Y %H:%M"), "", f"Operazioni chiuse: {len(transactions)}", f"Totale incassato EUR: {total:.2f}", f"Contanti EUR: {cash:.2f}", f"POS Carta EUR: {card:.2f}", f"Costi registrati EUR: {costs:.2f}", f"Margine stimato EUR: {total - costs:.2f}", "", "DETTAGLIO OPERAZIONI", "-" * 54]
+    for tx in transactions:
+        lines.append(f"{tx.get('timestamp','--:--')} | {tx.get('tableName','Banco')[:22]:22} | {tx.get('method','--'):10} | EUR {float(tx.get('total',0) or 0):8.2f}")
+    report_path = os.path.join(day_dir, f"resoconto_giornata_{day_number}.pdf")
+    make_pdf(report_path, lines)
+    for table in snapshot.get("tables", []) or []:
+        table["total"] = 0
+        table["occupiedSeats"] = 0
+        if table.get("available", True) is not False:
+            table["status"] = "free"
+    snapshot["transactions"] = []
+    snapshot["qrOrders"] = []
+    snapshot["serviceAlerts"] = []
+    snapshot["processedEventIds"] = []
+    snapshot["auditLogs"] = [{"id": "LOG-" + secrets.token_hex(4), "time": datetime.now().strftime("%H:%M:%S"), "role": "Sistema", "module": "Chiusura giornata", "action": f"Giornata {day_number} chiusa e resoconto archiviato"}]
+    snapshot["lastUpdated"] = int(time.time() * 1000)
+    d["snapshot"] = snapshot
+    d["events"] = []
+    d["dayNumber"] = day_number + 1
+    save(d)
+    return report_path, snapshot, day_number
+
+def open_orders(d):
+    """Ordini non ancora pagati, compresi quelli ricevuti ma non ancora sincronizzati nel snapshot."""
+    snapshot = d.get("snapshot") or {}
+    orders = list(snapshot.get("qrOrders", []) or [])
+    processed = set(snapshot.get("processedEventIds", []) or [])
+    known = {o.get("id") for o in orders}
+    for event in d.get("events", []) or []:
+        if event.get("type") != "NEW_QR_ORDER" or event.get("id") in processed:
+            continue
+        order = (event.get("payload") or {}).get("order") or {}
+        if order.get("id") not in known:
+            orders.append(order)
+            known.add(order.get("id"))
+    return [o for o in orders if o.get("status") != "paid"]
+
+def max_quantity_for_item(item, snapshot, reserved_orders=None):
+    """Calcola quante porzioni restano ordinabili in base alle ricette associate."""
+    links = item.get("ingredients", []) or []
+    if not links:
+        return None
+    inventory = {str(i.get("id")): float(i.get("stock", 0) or 0) for i in snapshot.get("inventory", [])}
+    reserved = {str(i.get("id")): 0.0 for i in snapshot.get("inventory", [])}
+    catalog = {str(c.get("id")): c for c in snapshot.get("catalog", [])}
+    for order in reserved_orders or []:
+        for line in order.get("items", []) or []:
+            recipe = catalog.get(str(line.get("id")), {})
+            for link in recipe.get("ingredients", []) or []:
+                inv_id = str(link.get("inventoryId", ""))
+                try:
+                    reserved[inv_id] += max(0, int(line.get("qty", 0) or 0)) * max(0, float(link.get("qty", 0) or 0))
+                except (TypeError, ValueError):
+                    continue
+    limits = []
+    for link in links:
+        try:
+            inv_id = str(link.get("inventoryId", ""))
+            required = float(link.get("qty", 0) or 0)
+            if inv_id not in inventory or required <= 0:
+                return 0
+            limits.append(int(max(0, (inventory[inv_id] - reserved.get(inv_id, 0)) // required)))
+        except (TypeError, ValueError):
+            return 0
+    return max(0, min(limits) if limits else 0)
+
 def new_order(d, t, body):
     if t.get("available", True) is False:
         raise ValueError("Questa postazione non è disponibile")
     name = clean(body.get("name"), 30)
-    catalog = {c["id"]: c for c in catalog_for_customer(d["snapshot"]) if c.get("available", True)}
+    snapshot = d["snapshot"]
+    catalog = {c["id"]: c for c in catalog_for_customer(snapshot, open_orders(d)) if c.get("available", True)}
     items = []
     for i in body.get("items", [])[:40]:
         c, q = catalog.get(i.get("id")), i.get("qty")
-        if not c or type(q) is not int or not 0 < q <= 50:
+        if not c or type(q) is not int or q <= 0:
             raise ValueError("Articolo non disponibile")
+        if c.get("maxQty") is not None and q > int(c.get("maxQty", 0)):
+            raise ValueError(f"Quantità massima disponibile per {c.get('name', 'questo piatto')}: {int(c.get('maxQty', 0))}")
         items.append({"id": c["id"], "name": c["name"], "qty": q, "price": c["price"], "note": clean(i.get("note"))})
     if not name or not items:
         raise ValueError("Nominativo o articoli mancanti")
@@ -135,7 +333,7 @@ def new_order(d, t, body):
     add_event(d, "NEW_QR_ORDER", {"order": order})
     return order
 
-def catalog_for_customer(snapshot):
+def catalog_for_customer(snapshot, reserved_orders=None):
     inventory = snapshot.get("inventory", [])
     def has_stock(link):
         try:
@@ -148,14 +346,25 @@ def catalog_for_customer(snapshot):
     for item in snapshot.get("catalog", []):
         copy = dict(item)
         links = item.get("ingredients", [])
+        copy["maxQty"] = max_quantity_for_item(item, snapshot, reserved_orders)
         if copy.get("available", True) and links:
-            copy["available"] = all(has_stock(link) for link in links)
+            copy["available"] = copy["maxQty"] > 0 and all(has_stock(link) for link in links)
         result.append(copy)
     return result
 
 class Handler(SimpleHTTPRequestHandler):
+    server_version = "InfinityManager"
+    sys_version = ""
+
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        if getattr(self.server, "is_tls", False):
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
         super().end_headers()
 
     def reply(self, data, code=200):
@@ -175,10 +384,17 @@ class Handler(SimpleHTTPRequestHandler):
         return None if off else s
 
     def do_HEAD(self):
-        self.send_error(404)
+        u = urlparse(self.path)
+        if u.path == "/":
+            self.path = "/index.html"
+        elif not re.fullmatch(r"/(css/|js/)?[\w-]+\.(html|css|js)|/img/[\w.-]+\.(png|jpg|jpeg|jfif|svg|webp)", u.path, re.IGNORECASE):
+            return self.send_error(404)
+        return super().do_HEAD()
 
     def do_GET(self):
         u = urlparse(self.path)
+        if not allow_request(f"GET:{self.client_address[0]}"):
+            return self.reply({"error": "Troppe richieste, riprova tra poco"}, 429)
         if u.path == "/api/ping":
             return self.reply({"ok": True, "ip": local_ip(), "port": PORT})
         if u.path == "/api/time":
@@ -193,7 +409,7 @@ class Handler(SimpleHTTPRequestHandler):
                 done = set(s.get("processedEventIds", []))
                 orders = s.get("qrOrders", []) + [e["payload"]["order"] for e in d["events"]
                          if e["type"] == "NEW_QR_ORDER" and e["id"] not in done]
-                return self.reply({"table": t, "catalog": catalog_for_customer(s),
+                return self.reply({"table": t, "catalog": catalog_for_customer(s, open_orders(d)),
                                    "orders": [o for o in orders if o["tableId"] == t["id"] and o["status"] != "paid"]})
         if u.path in ("/api/sync", "/api/tokens"):
             if not self.session():
@@ -211,6 +427,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            if not allow_request(f"POST:{self.client_address[0]}", 60):
+                return self.reply({"error": "Troppe richieste, riprova tra poco"}, 429)
             n = int(self.headers.get("Content-Length", 0))
             if not 0 < n <= 2_000_000:
                 raise ValueError("Richiesta non valida")
@@ -300,8 +518,30 @@ class Handler(SimpleHTTPRequestHandler):
             db("INSERT INTO account_invites VALUES (?,?,?,?,?,?,?,NULL)", (invite_hash(raw_token), username, full_name, email, phone, role, int(time.time()) + 86400))
             invite_url = public_base_url() + "/attiva_account.html?token=" + raw_token + "&username=" + username
             return self.reply({"ok": True, "inviteUrl": invite_url, "email": email, "mailto": "mailto:" + email + "?subject=Attiva%20account%20Infinity%20Manager&body=" + invite_url})
+        if path == "/api/regenerate-tokens":
+            if s["role"] != "Admin":
+                return self.reply({"error": "Solo Admin"}, 403)
+            # I QR sono stampati sui tavoli: questa API aggiorna solo la vista
+            # e non modifica mai la chiave o i token già stampati.
+            return self.reply({"ok": True, "static": True})
+        if path == "/api/close-day":
+            if s["role"] != "Admin":
+                return self.reply({"error": "Solo Admin"}, 403)
+            try:
+                report_path, snapshot, day_number = close_business_day(d)
+            except ValueError as exc:
+                return self.reply({"error": str(exc)}, 409)
+            return self.reply({"ok": True, "dayNumber": day_number, "report": os.path.relpath(report_path, BASE).replace(os.sep, "/"), "snapshot": snapshot})
         if path == "/api/event":
-            d["events"] = (d["events"] + [body["event"]])[-200:]
+            event = body.get("event") or {}
+            event_type = event.get("type")
+            if event_type == "CATALOG_UPDATE" and s["role"] != "Admin":
+                return self.reply({"error": "Solo Admin può modificare il catalogo"}, 403)
+            if event_type == "POS_CHECKOUT" and s["role"] not in ("Admin", "Cassiere"):
+                return self.reply({"error": "Operatore non autorizzato all'incasso"}, 403)
+            if event_type not in {"ALERT_RESOLVED", "ORDER_STATUS_UPDATE", "TABLE_UPDATE", "POS_CHECKOUT", "CATALOG_UPDATE", "NEW_QR_ORDER", "SERVICE_ALERT"}:
+                return self.reply({"error": "Evento non autorizzato"}, 400)
+            d["events"] = (d["events"] + [event])[-200:]
             save(d)
         elif path == "/api/operator-delete":
             if s["role"] != "Admin":
@@ -311,10 +551,25 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({"error": "Account non eliminabile"}, 400)
             db("DELETE FROM users WHERE username=?", (username,))
             db("DELETE FROM account_invites WHERE username=?", (username,))
+            snapshot = d.get("snapshot") or {}
+            operators = snapshot.get("operators", []) or []
+            removed = [op for op in operators if str(op.get("username", "")).strip().lower() == username]
+            snapshot["operators"] = [op for op in operators if str(op.get("username", "")).strip().lower() != username]
+            if removed:
+                snapshot.setdefault("auditLogs", []).insert(0, {
+                    "id": "LOG-" + secrets.token_hex(4),
+                    "time": datetime.now().strftime("%H:%M:%S"),
+                    "role": "Sistema",
+                    "module": "Sicurezza",
+                    "action": f"Account operatore '{username}' eliminato dall'Amministratore"
+                })
+                snapshot["lastUpdated"] = int(time.time() * 1000)
+                d["snapshot"] = snapshot
+                save(d)
             SESSIONS_copy = [k for k, v in SESSIONS.items() if v.get("user") == username]
             for key in SESSIONS_copy:
                 SESSIONS.pop(key, None)
-            return self.reply({"ok": True})
+            return self.reply({"ok": True, "removed": bool(removed)})
         elif path == "/api/snapshot":
             snap = body["snapshot"]
             for o in snap.get("operators", []):
@@ -322,7 +577,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if pin and s["role"] == "Admin" and not db("SELECT 1 FROM users WHERE username=?", (o["username"].lower(),)):
                     set_pin(o["username"], str(pin))
             if s["role"] != "Admin" and d["snapshot"]:
-                snap["operators"] = d["snapshot"]["operators"]
+                # Gli operatori sincronizzano gli eventi, ma non possono sostituire
+                # il database condiviso con uno snapshot modificato dal browser.
+                snap = d["snapshot"]
             d["snapshot"] = snap
             save(d)
         else:
@@ -342,6 +599,19 @@ def valid_email(value):
     return bool(re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", value))
 
 if __name__ == "__main__":
+    acquire_instance_lock()
     init()
-    print(f"\n  Cassa:  http://localhost:{PORT}/index.html\n  Rete:   http://{local_ip()}:{PORT}/\n  I QR dei tavoli si aprono dal Backoffice.\n")
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    scheme = "http"
+    if TLS_CERT and TLS_KEY:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(TLS_CERT, TLS_KEY)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.is_tls = True
+        scheme = "https"
+    elif REQUIRE_TLS:
+        print("HTTPS obbligatorio ma certificato o chiave mancanti. Server non avviato.")
+        raise SystemExit(1)
+    print(f"\n  Cassa:  {scheme}://localhost:{PORT}/index.html\n  Rete:   {scheme}://{local_ip()}:{PORT}/\n  I QR dei tavoli si aprono dal Backoffice.\n")
+    server.serve_forever()

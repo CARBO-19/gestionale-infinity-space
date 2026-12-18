@@ -59,6 +59,14 @@
     renderMenu();
   }
 
+  function getItemMaxQty(itemId) {
+    const item = appState.catalog.find(i => i.id === itemId);
+    const serverMax = Number(item && item.maxQty);
+    const max = item && item.maxQty === null ? Number.MAX_SAFE_INTEGER : (Number.isFinite(serverMax) ? Math.max(0, Math.floor(serverMax)) : Number.MAX_SAFE_INTEGER);
+    const alreadyInCart = cart.filter(c => c.id === itemId).reduce((s, c) => s + c.qty, 0);
+    return Math.max(0, max - alreadyInCart);
+  }
+
   function renderMenu() {
     const query = document.getElementById("searchInput").value.trim().toLowerCase();
     const filtered = appState.catalog.filter(item => {
@@ -75,7 +83,9 @@
     }
 
     list.innerHTML = filtered.map(item => {
-      const isAvail = item.available !== false;
+      const hasQuantityLimit = item.maxQty !== null && Number.isFinite(Number(item.maxQty));
+      const maxQty = hasQuantityLimit ? Math.max(0, Math.floor(Number(item.maxQty))) : Number.MAX_SAFE_INTEGER;
+      const isAvail = item.available !== false && maxQty > 0;
       const inCartQty = cart.filter(c => c.id === item.id).reduce((s, c) => s + c.qty, 0);
       return `
         <div onclick="${isAvail ? `openItemModal('${item.id}')` : `showToast('⚠️ Questo piatto è momentaneamente esaurito')`}"
@@ -87,7 +97,7 @@
             <div class="flex items-center gap-1.5">
               <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-400">${item.category}</span>
               ${item.veg ? '<span class="text-[10px] bg-emerald-500/15 text-emerald-400 px-1.5 py-0.5 rounded font-semibold">🌱 Veg</span>' : ''}
-              ${!isAvail ? '<span class="text-[10px] bg-rose-500/20 text-rose-300 px-1.5 py-0.5 rounded font-bold">Esaurito oggi</span>' : ''}
+              ${!isAvail ? '<span class="text-[10px] bg-rose-500/20 text-rose-300 px-1.5 py-0.5 rounded font-bold">Non disponibile</span>' : hasQuantityLimit ? `<span class="text-[10px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-bold">Max ${maxQty}</span>` : ''}
             </div>
             <h3 class="font-bold text-sm text-white truncate mt-0.5">${item.name}</h3>
             <p class="text-xs text-slate-400 line-clamp-2 mt-0.5 leading-snug">${item.desc}</p>
@@ -109,7 +119,10 @@
 
   function openItemModal(itemId) {
     modalItem = appState.catalog.find(i => i.id === itemId);
-    if (!modalItem || modalItem.available === false) return;
+    if (!modalItem || modalItem.available === false || getItemMaxQty(itemId) <= 0) {
+      showToast("⚠️ Quantità non disponibile per questo piatto");
+      return;
+    }
     modalQty = 1;
     document.getElementById("modalEmoji").textContent = modalItem.emoji;
     document.getElementById("modalTitle").textContent = modalItem.name;
@@ -129,12 +142,15 @@
   }
 
   function changeModalQty(delta) {
-    modalQty = Math.max(1, Math.min(20, modalQty + delta));
+    const maxQty = getItemMaxQty(modalItem ? modalItem.id : "");
+    modalQty = Math.max(1, Math.min(maxQty, modalQty + delta));
     document.getElementById("modalQtyVal").textContent = modalQty;
   }
 
   function confirmAddToCart() {
     if (!modalItem) return;
+    const maxQty = getItemMaxQty(modalItem.id);
+    if (modalQty > maxQty) return showToast(`⚠️ Puoi aggiungere ancora massimo ${maxQty} unità di questo piatto`);
     const note = document.getElementById("modalNoteInput").value.trim();
     const existing = cart.find(c => c.id === modalItem.id && c.note === note);
     if (existing) {
@@ -234,6 +250,7 @@
   }
 
   function updateCartItemQty(idx, delta) {
+    if (delta > 0 && getItemMaxQty(cart[idx].id) <= 0) return showToast("⚠️ Hai raggiunto la quantità massima disponibile");
     cart[idx].qty += delta;
     if (cart[idx].qty <= 0) cart.splice(idx, 1);
     updateCartBar();

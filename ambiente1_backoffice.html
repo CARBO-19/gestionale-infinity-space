@@ -131,8 +131,11 @@
             <span id="topAlertBadge" class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500 text-slate-950">0</span>
           </button>
 
-          <button onclick="showQrModal()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold text-indigo-300 transition">
-            📲 QR Tavoli
+        <button onclick="showQrModal()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-bold text-indigo-300 transition">
+            👁️ Visualizza QR Tavoli
+        </button>
+        <button onclick="regenerateQrCodes()" class="bg-indigo-600 hover:bg-indigo-500 border border-indigo-400 px-3.5 py-2 rounded-xl text-xs font-bold text-white transition">
+            🔄 Aggiorna visualizzazione QR
           </button>
         </div>
       </header>
@@ -155,7 +158,7 @@
           <h3 class="font-bold text-lg text-white">📲 QR Code Tavoli & Postazioni</h3>
           <p class="text-xs text-slate-400" id="qrBaseUrlNote">Inquadra con la fotocamera dello smartphone per aprire il menù del tavolo</p>
         </div>
-        <button onclick="closeQrModal()" class="w-9 h-9 rounded-full bg-slate-800 text-slate-300 font-bold flex items-center justify-center">✕</button>
+        <div class="flex items-center gap-2"><button onclick="regenerateQrCodes()" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">🔄 Aggiorna QR</button><button onclick="closeQrModal()" class="w-9 h-9 rounded-full bg-slate-800 text-slate-300 font-bold flex items-center justify-center">✕</button></div>
       </div>
       <div id="qrGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 overflow-y-auto py-4"></div>
     </div>
